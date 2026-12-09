@@ -291,6 +291,19 @@ db.version(5).stores({
   }
 });
 
+/* Versión 6: avance de la malla curricular (privado: solo IndexedDB + espacio Supabase del usuario). */
+db.version(6).stores({
+  ciclos:        "id, nombre, fecha_inicio, fecha_fin, estado",
+  cursos:        "id, nombre, ciclo_id",
+  clases:        "id, curso_id, dia_semana, ciclo_id, tipo",
+  tareas:        "id, curso_id, fecha_limite, importancia, completada, fecha_creacion, ciclo_id",
+  eventos:       "id, curso_id, fecha, tipo, ciclo_id",
+  asistencia:    "id, curso_id, clase_id, fecha, estado, &[clase_id+fecha]",
+  excepciones:   "id, fecha, tipo, clase_id",
+  ajustes:       "clave",
+  malla_progreso: "codigo"
+});
+
 /* =====================================================================
    2.1 CAPA DE DATOS: CURSOS, CLASES ENRIQUECIDAS Y MIGRACIÓN
    ===================================================================== */
@@ -727,11 +740,23 @@ function formatFechaISO(d = new Date()) {
   return `${anio}-${mes}-${dia}`;
 }
 
+/**
+ * Detalle del feriado de una fecha: excepción manual o feriado nacional de Perú (lib/feriadosPeru.js).
+ * Una excepción 'clase_excepcional' anula el feriado de ese día.
+ * @returns {{ esFeriado: boolean, motivo: string|null, oficial: boolean, claseExcepcional: boolean }}
+ */
+function obtenerInfoFeriadoDia(fechaStr, excepciones = []) {
+  const fn = typeof obtenerInfoFeriado === "function"
+    ? obtenerInfoFeriado
+    : (typeof window !== "undefined" ? window.obtenerInfoFeriado : null);
+  if (typeof fn === "function") return fn(fechaStr, excepciones);
+  const lista = Array.isArray(excepciones) ? excepciones : [];
+  const manual = lista.find(ex => ex && ex.fecha === fechaStr && ex.tipo === "feriado");
+  return { esFeriado: Boolean(manual), motivo: manual ? (manual.motivo || "Feriado") : null, oficial: false, claseExcepcional: false };
+}
+
 function verificarEsDiaFeriado(fechaStr, excepciones = []) {
-  if (typeof esDiaFeriado === "function") return esDiaFeriado(fechaStr, excepciones);
-  if (typeof window !== "undefined" && typeof window.esDiaFeriado === "function") return window.esDiaFeriado(fechaStr, excepciones);
-  if (!fechaStr || !Array.isArray(excepciones)) return false;
-  return excepciones.some(ex => ex && ex.fecha === fechaStr && ex.tipo === "feriado");
+  return obtenerInfoFeriadoDia(fechaStr, excepciones).esFeriado;
 }
 
 function agruparTareasSemana(pool = [], refDate = new Date()) {
@@ -846,6 +871,14 @@ function formatReadableDate(d) {
   const options = { weekday: "long", day: "numeric", month: "long" };
   const str = date.toLocaleDateString("es-ES", options);
   return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+/** Fecha de la cabecera: en pantallas angostas va abreviada para no pelear espacio con los botones. */
+function etiquetaFechaCabecera() {
+  const angosta = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 420px)").matches;
+  if (!angosta) return formatReadableDate();
+  const s = new Date().toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function formatRelativeDue(isoDateStr, refDate = new Date()) {
@@ -1069,12 +1102,12 @@ function applyTheme(theme) {
   if (norm === "dark") {
     if ($("#theme-icon-sun")) $("#theme-icon-sun").classList.remove("hidden");
     if ($("#theme-icon-moon")) $("#theme-icon-moon").classList.add("hidden");
-    if ($("#theme-toggle-label")) $("#theme-toggle-label").textContent = "Claro";
+    if ($("#theme-toggle-label")) $("#theme-toggle-label").textContent = "Día";
     if ($('meta[name="theme-color"]')) $('meta[name="theme-color"]').setAttribute("content", "#0D140F");
   } else {
     if ($("#theme-icon-sun")) $("#theme-icon-sun").classList.add("hidden");
     if ($("#theme-icon-moon")) $("#theme-icon-moon").classList.remove("hidden");
-    if ($("#theme-toggle-label")) $("#theme-toggle-label").textContent = "Oscuro";
+    if ($("#theme-toggle-label")) $("#theme-toggle-label").textContent = "Noche";
     if ($('meta[name="theme-color"]')) $('meta[name="theme-color"]').setAttribute("content", "#F4F6EE");
   }
 
@@ -1281,6 +1314,7 @@ function switchTab(tabId) {
   else if (tabId === "view-horario") renderHorario();
   else if (tabId === "view-cursos") renderCursos();
   else if (tabId === "view-tareas") renderTareas();
+  else if (tabId === "view-malla") renderMalla();
   else if (tabId === "view-ajustes") renderAjustes();
 
   const mainContent = $("#main-content");
@@ -1288,28 +1322,46 @@ function switchTab(tabId) {
 }
 
 /* =====================================================================
+   6.1 VISTA: MALLA CURRICULAR Y GUÍA PASO A PASO
+   ===================================================================== */
+let mallaCtl = null;
+function renderMalla() {
+  const Vista = window.Views && window.Views.Malla;
+  if (!Vista || !window.UNUMallaCurricular2024 || !window.UNUCustomControls) return;
+  if (!mallaCtl) {
+    mallaCtl = Vista.montar({
+      db, $, showToast, confirmDialog, openModalSpring, closeModalSpring,
+      exportarJson: descargarOCompartirJson,
+      pako: window.pako
+    });
+  }
+  mallaCtl.render().catch((e) => {
+    console.warn("No se pudo dibujar la malla:", e);
+    showToast("No se pudo cargar la malla. Reintenta en unos segundos.", true);
+  });
+}
+
+function iniciarGuiaPasoAPaso() {
+  if (!window.UNUSpotlightTour) return;
+  window.UNUSpotlightTour.iniciar({ alMostrar: (paso) => switchTab(paso.vista) });
+}
+
+/* =====================================================================
    7. VISTA: HOY (DASHBOARD EN TIEMPO REAL)
    ===================================================================== */
 async function renderHoy() {
-  $("#current-date-label").textContent = formatReadableDate();
+  $("#current-date-label").textContent = etiquetaFechaCabecera();
 
   const fechaHoyStr = formatFechaISO(new Date());
   const excepciones = await db.excepciones.toArray();
   const asistencias = await db.asistencia.toArray();
 
-  const esFeriadoHoy = verificarEsDiaFeriado(fechaHoyStr, excepciones);
+  const infoFeriadoHoy = obtenerInfoFeriadoDia(fechaHoyStr, excepciones);
+  const esFeriadoHoy = infoFeriadoHoy.esFeriado;
   const holidayBannerEl = $("#today-holiday-banner");
   const btnMarcarFeriado = $("#btn-marcar-feriado-hoy");
   if (btnMarcarFeriado) btnMarcarFeriado.classList.toggle("hidden", esFeriadoHoy);
-  if (holidayBannerEl) {
-    if (esFeriadoHoy) {
-      const fer = excepciones.find(e => e.fecha === fechaHoyStr && e.tipo === "feriado");
-      $("#today-holiday-text").textContent = `Hoy es día feriado: ${fer?.motivo || "Día No Laborable"}`;
-      holidayBannerEl.classList.remove("hidden");
-    } else {
-      holidayBannerEl.classList.add("hidden");
-    }
-  }
+  actualizarBannerFeriado(holidayBannerEl, fechaHoyStr, infoFeriadoHoy);
 
   const todayKey = getTodayDayKey();
   const [todasClasesHoy, totalCursosHoy] = await Promise.all([
@@ -1344,12 +1396,12 @@ async function renderHoy() {
   } else {
     listEl.innerHTML = classesToday.map(c => {
       const cancelada = esFeriadoHoy || (typeof esClaseCancelada === "function" ? esClaseCancelada : window.esClaseCancelada)(c.id, c.curso_id, fechaHoyStr, excepciones);
-      const exItem = excepciones.find(e => e.fecha === fechaHoyStr && (e.tipo === "feriado" || (e.tipo === "cancelada" && (e.clase_id === c.id || (!e.clase_id && e.curso_id === c.curso_id)))));
+      const exItem = excepciones.find(e => e.fecha === fechaHoyStr && (e.tipo === "cancelada" && (e.clase_id === c.id || (!e.clase_id && e.curso_id === c.curso_id))));
       const asistHoy = asistencias.find(a => a.curso_id === c.curso_id && a.fecha === fechaHoyStr);
       return renderClassCardHTML(c, {
         isHoy: true,
         cancelada,
-        motivoCancelada: exItem?.motivo || (cancelada ? "Cancelada" : undefined),
+        motivoCancelada: esFeriadoHoy ? infoFeriadoHoy.motivo : (exItem?.motivo || (cancelada ? "Cancelada" : undefined)),
         estadoAsistencia: asistHoy ? asistHoy.estado : null
       });
     }).join("");
@@ -1375,7 +1427,7 @@ async function renderHoy() {
     const ajustesListHoy = await db.ajustes.toArray();
     const mapAjHoy = {};
     for (const a of ajustesListHoy) mapAjHoy[a.clave] = a.valor;
-    const todosHuecos = huecosDelDia(classesToday, {
+    const todosHuecos = huecosDelDia(esFeriadoHoy ? [] : classesToday, {
       fecha: fechaHoyStr,
       excepciones,
       ventanaDesde: mapAjHoy.huecos_ventana_desde || "07:00",
@@ -1624,6 +1676,37 @@ function formatearCuentaAtrasHMS(diffSeconds) {
   return parts.join(" ");
 }
 
+/**
+ * Banner de feriado de Hoy: oficial (con botón de clase excepcional), manual (Quitar feriado)
+ * o recuperación activa (Quitar clase excepcional). Oculto si es un día normal.
+ */
+function actualizarBannerFeriado(bannerEl, fechaStr, info) {
+  if (!bannerEl) return;
+  const oficialPeru = typeof obtenerFeriadoOficial === "function" ? obtenerFeriadoOficial(fechaStr) : null;
+  const hayClaseExcepcional = Boolean(info.claseExcepcional && oficialPeru);
+  const textoEl = $("#today-holiday-text");
+  const btnQuitar = $("#btn-desmarcar-feriado-hoy");
+  const btnExcep = $("#btn-clase-excepcional-hoy");
+  if (!info.esFeriado && !hayClaseExcepcional) {
+    bannerEl.classList.add("hidden");
+    return;
+  }
+  if (hayClaseExcepcional) {
+    textoEl.textContent = `Feriado nacional: ${oficialPeru.nombre} — Hoy marcaste clase excepcional, se muestra tu horario normal.`;
+    btnExcep.textContent = "Quitar clase excepcional";
+    btnExcep.dataset.accion = "quitar";
+  } else if (info.oficial) {
+    textoEl.textContent = `Feriado nacional: ${info.motivo} — Sin clases programadas.`;
+    btnExcep.textContent = "Tengo clase excepcional hoy";
+    btnExcep.dataset.accion = "marcar";
+  } else {
+    textoEl.textContent = `Hoy es día feriado: ${info.motivo || "Día No Laborable"}`;
+  }
+  btnExcep.classList.toggle("hidden", !(info.oficial || hayClaseExcepcional));
+  btnQuitar.classList.toggle("hidden", Boolean(info.oficial || hayClaseExcepcional));
+  bannerEl.classList.remove("hidden");
+}
+
 function renderLiveStatusCard(classesToday, excepciones = [], fechaHoyStr = "", esFeriadoHoy = false) {
   const container = $("#live-status-card");
   const now = new Date();
@@ -1649,7 +1732,7 @@ function renderLiveStatusCard(classesToday, excepciones = [], fechaHoyStr = "", 
   }
 
   if (esFeriadoHoy) {
-    const fer = (Array.isArray(excepciones) ? excepciones : []).find(e => e.fecha === fechaHoyStr && e.tipo === "feriado");
+    const fer = obtenerInfoFeriadoDia(fechaHoyStr, excepciones);
     container.className = "live-card";
     container.innerHTML = `
       <div class="live-card-eyebrow">
@@ -1854,7 +1937,8 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
             cicloInicio: fechaIni,
             cicloFin: fechaFin,
             excepciones,
-            limiteFaltasPct: cfg.limite_faltas_pct || 30
+            limiteFaltasPct: cfg.limite_faltas_pct || 30,
+            oficiales: true
           });
 
           const faltasAntes = resPrev.faltas;
@@ -2397,7 +2481,8 @@ async function renderDiaADiaView(container, allClasses) {
 
   const tareasDelDia = tareasRaw.filter(t => !t.completada && t.fecha_limite && t.fecha_limite.startsWith(selMeta.iso));
   const eventosDelDia = eventosRaw.filter(e => e.fecha === selMeta.iso);
-  const feriadoObj = excepciones.find(e => e.fecha === selMeta.iso && e.tipo === "feriado");
+  const infoFeriadoSel = obtenerInfoFeriadoDia(selMeta.iso, excepciones);
+  const feriadoObj = infoFeriadoSel.esFeriado ? { motivo: infoFeriadoSel.motivo } : null;
 
   const weekStripHtml = activeDays.map(dKey => {
     const m = dayMetaMap[dKey];
@@ -2430,7 +2515,8 @@ async function renderDiaADiaView(container, allClasses) {
       </div>`;
   }
 
-  const dayClasses = allClasses
+  // En feriado nacional u otro feriado no se proyectan clases (salvo clase excepcional marcada)
+  const dayClasses = infoFeriadoSel.esFeriado ? [] : allClasses
     .filter(c => c.dia_semana === selDay)
     .sort((a, b) => timeToMinutes(a.hora_inicio) - timeToMinutes(b.hora_inicio));
 
@@ -3349,7 +3435,7 @@ async function renderCalDayDetail(fechaStr, clases, tareas, eventos, excepciones
   const listEl = $("#cal-day-items-list");
 
   const feriado = verificarEsDiaFeriado(fechaStr, excepciones);
-  const ferObj = excepciones.find(e => e.fecha === fechaStr && e.tipo === "feriado");
+  const ferObj = { motivo: obtenerInfoFeriadoDia(fechaStr, excepciones).motivo };
 
   const clasesDelDia = (!dentroDelCiclo || feriado) ? [] : clases.filter(c => c.dia_semana === dayKey);
   const tareasDelDia = tareas.filter(t => t.fecha_limite && t.fecha_limite.startsWith(fechaStr));
@@ -3607,7 +3693,8 @@ async function renderCursos() {
         cicloInicio: fechaIni,
         cicloFin: fechaFin,
         excepciones,
-        limiteFaltasPct
+        limiteFaltasPct,
+        oficiales: true
       });
     }
     return {
@@ -4866,7 +4953,7 @@ function configurarSelectorAjuste12h(prefix, hiddenInputId, badgeId) {
   const hiddenInput = $(hiddenInputId);
   if (!hSel || !mSel || !ampmBtn || !hiddenInput) return;
 
-  if (hSel.children.length === 0) {
+  if (hSel.options.length === 0) {
     const hours = [];
     for (let h = 1; h <= 12; h++) hours.push(`<option value="${pad2(h)}">${pad2(h)}</option>`);
     hSel.innerHTML = hours.join("");
@@ -5036,7 +5123,7 @@ async function renderAjustesExcepciones() {
   excepciones.sort((a, b) => (a.fecha > b.fecha ? 1 : -1));
   listEl.innerHTML = excepciones.map(ex => {
     const cursoNombre = ex.curso_id ? (cursoMap.get(ex.curso_id) || "Curso") : "Todos los cursos";
-    const tipoLabel = ex.tipo === "feriado" ? "Feriado" : "Clase cancelada";
+    const tipoLabel = ex.tipo === "feriado" ? "Feriado" : (ex.tipo === "clase_excepcional" ? "Clase excepcional" : "Clase cancelada");
     return `
       <div class="exception-item">
         <div class="exception-item-details">
@@ -5146,7 +5233,8 @@ async function openAsistenciaModal(cursoId) {
     cicloInicio: fechaIni,
     cicloFin: fechaFin,
     excepciones,
-    limiteFaltasPct: cfg.limite_faltas_pct || 30
+    limiteFaltasPct: cfg.limite_faltas_pct || 30,
+    oficiales: true
   });
 
   $("#asist-modal-title").textContent = `Asistencia: ${c.nombre}`;
@@ -6182,7 +6270,7 @@ async function ejecutarImportacionHorario(data) {
 }
 
 async function buildFullBackupPayload() {
-  const [ciclos, cursos, classes, tasks, eventos, asistencia, excepciones, ajustes] = await Promise.all([
+  const [ciclos, cursos, classes, tasks, eventos, asistencia, excepciones, ajustes, malla] = await Promise.all([
     db.ciclos.toArray(),
     db.cursos.toArray(),
     db.clases.toArray(),
@@ -6190,12 +6278,13 @@ async function buildFullBackupPayload() {
     db.eventos.toArray(),
     db.asistencia.toArray(),
     db.excepciones.toArray(),
-    db.ajustes.toArray()
+    db.ajustes.toArray(),
+    db.malla_progreso.toArray()
   ]);
 
   return {
     tipo: "unumbral-backup-total",
-    version: 5,
+    version: 6,
     fecha_creacion: new Date().toISOString(),
     theme: state.theme || "light",
     matrixCompact: state.matrixCompact !== false,
@@ -6206,7 +6295,8 @@ async function buildFullBackupPayload() {
     eventos: eventos || [],
     asistencia: asistencia || [],
     excepciones: excepciones || [],
-    ajustes: ajustes || []
+    ajustes: ajustes || [],
+    malla_progreso: malla || []
   };
 }
 
@@ -6214,7 +6304,7 @@ async function applyBackupPayload(data) {
   if (data.theme === "dark" || data.theme === "light") {
     applyTheme(data.theme);
   }
-  await db.transaction("rw", [db.ciclos, db.cursos, db.clases, db.tareas, db.eventos, db.asistencia, db.excepciones, db.ajustes], async () => {
+  await db.transaction("rw", [db.ciclos, db.cursos, db.clases, db.tareas, db.eventos, db.asistencia, db.excepciones, db.ajustes, db.malla_progreso], async () => {
     if (Array.isArray(data.ciclos) && data.ciclos.length > 0) {
       await db.ciclos.bulkPut(data.ciclos);
     }
@@ -6239,6 +6329,9 @@ async function applyBackupPayload(data) {
     }
     if (Array.isArray(data.ajustes) && data.ajustes.length) {
       await db.ajustes.bulkPut(data.ajustes);
+    }
+    if (Array.isArray(data.malla_progreso) && data.malla_progreso.length) {
+      await db.malla_progreso.bulkPut(data.malla_progreso);
     }
   });
 }
@@ -6384,6 +6477,7 @@ async function pullUmbralFromCloud(force = false) {
       else if (state.currentTab === "view-horario") renderHorario();
       else if (state.currentTab === "view-cursos") renderCursos();
       else if (state.currentTab === "view-tareas") renderTareas();
+      else if (state.currentTab === "view-malla") renderMalla();
       const stEl = $("#sb-status-text");
       if (stEl) stEl.textContent = `Datos restaurados desde Supabase («${cfg.spaceCode}»).`;
       if (force) showToast("Datos sincronizados desde Supabase.");
@@ -6410,19 +6504,34 @@ async function syncUmbralEcoSnapshot() {
   if (typeof UNUmbralEcosistema === "undefined" || !db) return;
   try {
     const todayKey = getTodayDayKey();
-    const [cursos, tareas, clases, ciclos] = await Promise.all([
+    const [cursos, tareas, clases, ciclos, mallaRegs] = await Promise.all([
       db.cursos.toArray().catch(() => []),
       db.tareas.toArray().catch(() => []),
       db.clases.toArray().catch(() => []),
-      db.ciclos.toArray().catch(() => [])
+      db.ciclos.toArray().catch(() => []),
+      db.malla_progreso.toArray().catch(() => [])
     ]);
     const pendingTasks = tareas.filter((t) => !t.completada).length;
     const todayClasses = clases.filter((c) => c.dia_semana === todayKey).length;
+    let malla = null;
+    const Plan = typeof window !== "undefined" ? window.UNUMallaCurricular2024 : null;
+    if (Plan && mallaRegs.length) {
+      const mapa = {};
+      mallaRegs.forEach((r) => { mapa[r.codigo] = r; });
+      const r = Plan.calcularResumenMalla(Plan.CURSOS_PLAN_2024, mapa);
+      malla = {
+        creditosAprobados: r.creditosAprobados,
+        creditosTotales: r.creditosTotales,
+        cursosEnCurso: mallaRegs.filter((x) => x.estado === "CURSANDO").map((x) => x.codigo),
+        disponibles: r.desbloqueados
+      };
+    }
     UNUmbralEcosistema.writeUmbralSnapshot({
       coursesCount: cursos.length,
       pendingTasks,
       todayClasses,
       cyclesCount: ciclos.length,
+      malla,
       updatedAt: Date.now()
     });
   } catch {
@@ -6439,7 +6548,7 @@ function scheduleUmbralEcoSnapshot() {
 
 function wireDbCloudHooks() {
   if (!db) return;
-  ["ciclos", "cursos", "clases", "tareas", "eventos", "asistencia", "excepciones", "ajustes"].forEach((tbl) => {
+  ["ciclos", "cursos", "clases", "tareas", "eventos", "asistencia", "excepciones", "ajustes", "malla_progreso"].forEach((tbl) => {
     const t = db[tbl];
     if (t && typeof t.hook === "function") {
       t.hook("creating", () => { scheduleUmbralCloudPush(); scheduleUmbralEcoSnapshot(); });
@@ -7114,7 +7223,8 @@ async function openReporteFinCicloModal() {
         cicloInicio: fechaIni,
         cicloFin: fechaFin,
         excepciones,
-        limiteFaltasPct
+        limiteFaltasPct,
+        oficiales: true
       });
       totalSesionesGlobales += (asistRes.totalSesiones || 0);
       totalFaltasGlobales += (asistRes.faltas || 0);
@@ -7474,6 +7584,8 @@ function wireNavigationEvents() {
   });
 
   $("#btn-theme-toggle").addEventListener("click", toggleTheme);
+  $("#btn-guia").addEventListener("click", iniciarGuiaPasoAPaso);
+  $("#btn-guia-ajustes").addEventListener("click", iniciarGuiaPasoAPaso);
 
   $("#btn-quick-add").addEventListener("click", () => {
     openModalSpring("#modal-quick-backdrop");
@@ -7996,6 +8108,29 @@ function wireAttendanceAndModalEvents() {
     });
   }
 
+  const btnClaseExcepcional = $("#btn-clase-excepcional-hoy");
+  if (btnClaseExcepcional) {
+    btnClaseExcepcional.addEventListener("click", async () => {
+      const hoyStr = formatFechaISO(new Date());
+      if (btnClaseExcepcional.dataset.accion === "quitar") {
+        const previas = await db.excepciones.where("fecha").equals(hoyStr).filter(e => e.tipo === "clase_excepcional").toArray();
+        await Promise.all(previas.map(e => db.excepciones.delete(e.id)));
+        showToast("Clase excepcional retirada.");
+      } else {
+        await db.excepciones.put({
+          id: `ex_${Date.now()}`,
+          fecha: hoyStr,
+          tipo: "clase_excepcional",
+          motivo: "Clase excepcional en feriado",
+          curso_id: null
+        });
+        showToast("Hoy se muestra tu horario normal.");
+      }
+      if (typeof reprogramarTodo === "function") reprogramarTodo();
+      renderHoy();
+    });
+  }
+
   const btnDesmarcarFeriado = $("#btn-desmarcar-feriado-hoy");
   if (btnDesmarcarFeriado) {
     btnDesmarcarFeriado.addEventListener("click", async () => {
@@ -8157,6 +8292,8 @@ function wirePerformanceAndQrEvents() {
       closeSimuladorModal();
       closeModalQrSchedule();
       closeModalQrScanner();
+      closeModalSpring("#modal-malla-curso-backdrop");
+      closeModalSpring("#modal-malla-texto-backdrop");
       $("#modal-quick-backdrop").classList.add("hidden");
       if (activeConfirmCancel) activeConfirmCancel();
     }
@@ -8274,7 +8411,7 @@ async function init() {
   }
 
   const dateEl = $("#current-date-label");
-  if (dateEl) dateEl.textContent = formatReadableDate();
+  if (dateEl) dateEl.textContent = etiquetaFechaCabecera();
 
   if (navigator.storage && navigator.storage.persist) {
     navigator.storage.persist().catch(() => {});
@@ -8419,7 +8556,8 @@ async function openClaseHoyModal(claseId) {
           cicloInicio: fechaIni,
           cicloFin: fechaFin,
           excepciones,
-          limiteFaltasPct: cfg.limite_faltas_pct || 30
+          limiteFaltasPct: cfg.limite_faltas_pct || 30,
+          oficiales: true
         });
       }
     }
@@ -8462,7 +8600,10 @@ async function openClaseHoyModal(claseId) {
   if (esCursoAcademico) {
     const cancelada = (typeof verificarEsDiaFeriado === "function" && verificarEsDiaFeriado(fechaHoyStr, excepciones)) ||
       (typeof esClaseCancelada === "function" ? esClaseCancelada(c.id, c.curso_id, fechaHoyStr, excepciones) : false);
-    const exItem = excepciones.find(e => e.fecha === fechaHoyStr && (e.tipo === "feriado" || (e.tipo === "cancelada" && (e.clase_id === c.id || (!e.clase_id && e.curso_id === c.curso_id)))));
+    const infoFeriadoModal = obtenerInfoFeriadoDia(fechaHoyStr, excepciones);
+    const exItem = infoFeriadoModal.esFeriado
+      ? { motivo: infoFeriadoModal.motivo }
+      : excepciones.find(e => e.fecha === fechaHoyStr && e.tipo === "cancelada" && (e.clase_id === c.id || (!e.clase_id && e.curso_id === c.curso_id)));
     const asistHoy = asistencias.find(a => a.curso_id === c.curso_id && a.fecha === fechaHoyStr);
     const estadoAsist = asistHoy ? asistHoy.estado : null;
 
