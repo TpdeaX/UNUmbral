@@ -68,6 +68,9 @@
       <span class="eco-swatch is-arena" aria-hidden="true"></span>
       <span class="eco-label-full">OMNI ARENA</span><span class="eco-label-short">Arena</span>
     </a>
+    <a class="eco-switch-link is-sos" id="top-link-calm" data-eco-app="calm" href="../atelier-diario/">
+      <span class="eco-label-full">SOS Calma</span><span class="eco-label-short">SOS Calma</span>
+    </a>
   </nav>
 
   <!-- BARRA SUPERIOR -->
@@ -90,7 +93,11 @@
         <span id="cloud-header-label">Local</span>
       </button>
 
-      <button id="btn-theme-toggle" class="icon-btn theme-toggle-btn" aria-label="Cambiar tema claro u oscuro" title="Cambiar tema">
+      <button id="btn-guia" class="icon-btn" type="button" aria-label="Guía paso a paso" title="Guía paso a paso">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+      </button>
+
+      <button id="btn-theme-toggle" class="icon-btn theme-toggle-btn" aria-label="Cambiar entre modo día y modo noche" title="Cambiar entre día y noche">
         <svg id="theme-icon-sun" class="hidden" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="5"></circle>
           <line x1="12" y1="1" x2="12" y2="3"></line>
@@ -105,7 +112,7 @@
         <svg id="theme-icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
         </svg>
-        <span id="theme-toggle-label">Oscuro</span>
+        <span id="theme-toggle-label">Noche</span>
       </button>
 
       <button id="btn-quick-add" class="btn-primary btn-sm">
@@ -129,6 +136,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           <span id="today-holiday-text">Hoy es día feriado</span>
         </div>
+        <button id="btn-clase-excepcional-hoy" type="button" class="btn-secondary btn-sm hidden" data-accion="marcar" style="font-size:11px;padding:3px 8px;">Tengo clase excepcional hoy</button>
         <button id="btn-desmarcar-feriado-hoy" class="btn-secondary btn-sm" style="font-size:11px;padding:3px 8px;">Quitar feriado</button>
       </div>
 
@@ -452,6 +460,64 @@
     </section>
 
     <!-- VISTA 4: AJUSTES & COMPARTIR -->
+    <!-- VISTA: MALLA CURRICULAR (PLAN 2024-I) -->
+    <section id="view-malla" class="view-panel">
+      <div class="section-header view-cursos-header">
+        <div>
+          <h2 class="section-title">Malla Curricular</h2>
+          <p class="section-subtitle" id="malla-plan-label">Plan 2024-I</p>
+        </div>
+        <div class="cursos-header-actions">
+          <button id="btn-malla-importar" type="button" class="btn-primary btn-sm" title="Elige el PDF, JSON o TXT del Informe Académico">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+            <span>Importar informe</span>
+          </button>
+          <input type="file" id="malla-file-input" class="hidden" accept=".pdf,.json,.txt,application/pdf,application/json,text/plain" aria-label="Archivo del Informe Académico (PDF, JSON o texto)">
+        </div>
+      </div>
+
+      <p class="malla-nota"><span class="malla-tag is-new">Plan 2024-I</span> Frente al Plan 2017, agrega el curso ESTDI37 en el Ciclo X.</p>
+
+      <div id="malla-kpis" class="courses-overview"></div>
+      <div class="grade-progress" role="presentation"><div id="malla-progreso-fill" class="grade-progress-fill" style="width:0%"></div></div>
+      <p class="form-hint" id="malla-progreso-texto" aria-live="polite"></p>
+
+      <div id="malla-vacio" class="empty-card">
+        <strong>Aún no importaste tu avance</strong>
+        <p>Toca Importar informe y elige el PDF de tu Informe Académico. Se lee en tu dispositivo, sin subirlo a ningún sitio público.</p>
+      </div>
+
+      <div class="malla-acciones">
+        <button id="btn-malla-pegar" type="button" class="btn-secondary btn-sm">Pegar texto</button>
+        <button id="btn-malla-exportar" type="button" class="btn-secondary btn-sm">Exportar JSON</button>
+        <button id="btn-malla-limpiar" type="button" class="btn-danger-outline btn-sm">Limpiar avance</button>
+      </div>
+      <p class="form-hint" id="malla-origen"></p>
+      <p class="form-hint">Tu avance es privado: vive en este dispositivo y en tu espacio de sincronización, nunca en el código público.</p>
+
+      <div class="chips-scroll" id="malla-chips" role="group" aria-label="Filtrar cursos">
+        <button type="button" class="chip active" data-filtro="todos" aria-pressed="true">Todos</button>
+        <button type="button" class="chip" data-filtro="pendientes" aria-pressed="false">Pendientes</button>
+        <button type="button" class="chip" data-filtro="desbloqueados" aria-pressed="false">Disponibles</button>
+        <button type="button" class="chip" data-filtro="cursando" aria-pressed="false">En curso</button>
+        <button type="button" class="chip" data-filtro="aprobados" aria-pressed="false">Aprobados</button>
+      </div>
+
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input type="search" id="malla-busqueda" placeholder="Ej.: Estructura de datos o EEED009" aria-label="Buscar curso por nombre o código" autocomplete="off" enterkeyhint="search">
+      </div>
+
+      <div id="malla-cadena" class="malla-cadena hidden" role="status">
+        <p id="malla-cadena-texto"></p>
+        <button type="button" id="btn-malla-cadena-cerrar" class="btn-text-action">Quitar selección</button>
+      </div>
+      <p class="form-hint">Toca un curso para ver qué necesitas antes y qué desbloquea. Usa el lápiz para cambiar su estado.</p>
+
+      <div id="malla-tabla" class="malla-tabla"></div>
+      <div id="malla-paginacion"></div>
+    </section>
+
     <section id="view-ajustes" class="view-panel">
       <div class="section-header">
         <div>
@@ -480,6 +546,21 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px;margin-right:4px;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             <span>Leer QR</span>
           </button>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <div class="settings-card-header">
+          <div class="icon-circle" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          </div>
+          <div>
+            <h3>Guía paso a paso</h3>
+            <p>Un recorrido corto por Hoy, Horario, Cursos, Tareas y Malla.</p>
+          </div>
+        </div>
+        <div class="settings-card-actions">
+          <button id="btn-guia-ajustes" class="btn-secondary" type="button" style="width:100%;">Iniciar guía paso a paso</button>
         </div>
       </div>
 
@@ -566,13 +647,13 @@
 
             <div class="form-group" style="margin: 6px 0 10px;">
               <label class="form-label" for="ajuste-aviso-clase-min">Anticipación antes de cada clase</label>
-              <select id="ajuste-aviso-clase-min" class="field">
+              <unu-select id="ajuste-aviso-clase-min">
                 <option value="30,10">30 min y 10 min antes (Recomendado)</option>
                 <option value="60,30,10">1 h, 30 min y 10 min antes</option>
                 <option value="15,5">15 min y 5 min antes</option>
                 <option value="30">Solo 30 min antes</option>
                 <option value="10">Solo 10 min antes</option>
-              </select>
+              </unu-select>
             </div>
 
             <label class="settings-toggle-item">
@@ -595,9 +676,9 @@
             <div class="form-group">
               <label class="form-label">Silencio: Desde</label>
               <div class="time-12h-picker-wrap">
-                <select id="select-ajuste-silencio-desde-h" class="field time-12h-select" aria-label="Hora silencio desde"></select>
+                <unu-select id="select-ajuste-silencio-desde-h" class="time-12h-select" aria-label="Hora silencio desde"></unu-select>
                 <span class="time-12h-colon">:</span>
-                <select id="select-ajuste-silencio-desde-m" class="field time-12h-select" aria-label="Minuto silencio desde"></select>
+                <unu-select id="select-ajuste-silencio-desde-m" class="time-12h-select" aria-label="Minuto silencio desde"></unu-select>
                 <button type="button" id="btn-ajuste-silencio-desde-ampm" class="btn-ampm-toggle is-pm">PM</button>
               </div>
               <input type="hidden" id="ajuste-silencio-desde" value="22:00">
@@ -606,9 +687,9 @@
             <div class="form-group">
               <label class="form-label">Silencio: Hasta</label>
               <div class="time-12h-picker-wrap">
-                <select id="select-ajuste-silencio-hasta-h" class="field time-12h-select" aria-label="Hora silencio hasta"></select>
+                <unu-select id="select-ajuste-silencio-hasta-h" class="time-12h-select" aria-label="Hora silencio hasta"></unu-select>
                 <span class="time-12h-colon">:</span>
-                <select id="select-ajuste-silencio-hasta-m" class="field time-12h-select" aria-label="Minuto silencio hasta"></select>
+                <unu-select id="select-ajuste-silencio-hasta-m" class="time-12h-select" aria-label="Minuto silencio hasta"></unu-select>
                 <button type="button" id="btn-ajuste-silencio-hasta-ampm" class="btn-ampm-toggle">AM</button>
               </div>
               <input type="hidden" id="ajuste-silencio-hasta" value="07:00">
@@ -660,9 +741,9 @@
             <div class="form-group">
               <label class="form-label">Hora del Resumen</label>
               <div class="time-12h-picker-wrap">
-                <select id="select-ajuste-resumen-h" class="field time-12h-select" aria-label="Hora resumen"></select>
+                <unu-select id="select-ajuste-resumen-h" class="time-12h-select" aria-label="Hora resumen"></unu-select>
                 <span class="time-12h-colon">:</span>
-                <select id="select-ajuste-resumen-m" class="field time-12h-select" aria-label="Minuto resumen"></select>
+                <unu-select id="select-ajuste-resumen-m" class="time-12h-select" aria-label="Minuto resumen"></unu-select>
                 <button type="button" id="btn-ajuste-resumen-ampm" class="btn-ampm-toggle">AM</button>
               </div>
               <input type="hidden" id="ajuste-resumen-hora" value="07:00">
@@ -679,7 +760,7 @@
           <div class="settings-toggle-group" style="margin-bottom: 12px;">
             <label class="settings-toggle-item">
               <div>
-                <strong>Modo Oscuro</strong>
+                <strong>Modo Noche</strong>
                 <p>Alterna entre la paleta Tea Green clara y nocturna con transición suave.</p>
               </div>
               <input type="checkbox" id="ajuste-modo-oscuro-toggle" class="toggle-checkbox">
@@ -689,9 +770,9 @@
             <div class="form-group">
               <label class="form-label">Ventana Huecos: Desde</label>
               <div class="time-12h-picker-wrap">
-                <select id="select-ajuste-huecos-desde-h" class="field time-12h-select" aria-label="Hora huecos desde"></select>
+                <unu-select id="select-ajuste-huecos-desde-h" class="time-12h-select" aria-label="Hora huecos desde"></unu-select>
                 <span class="time-12h-colon">:</span>
-                <select id="select-ajuste-huecos-desde-m" class="field time-12h-select" aria-label="Minuto huecos desde"></select>
+                <unu-select id="select-ajuste-huecos-desde-m" class="time-12h-select" aria-label="Minuto huecos desde"></unu-select>
                 <button type="button" id="btn-ajuste-huecos-desde-ampm" class="btn-ampm-toggle">AM</button>
               </div>
               <input type="hidden" id="ajuste-huecos-desde" value="07:00">
@@ -700,9 +781,9 @@
             <div class="form-group">
               <label class="form-label">Ventana Huecos: Hasta</label>
               <div class="time-12h-picker-wrap">
-                <select id="select-ajuste-huecos-hasta-h" class="field time-12h-select" aria-label="Hora huecos hasta"></select>
+                <unu-select id="select-ajuste-huecos-hasta-h" class="time-12h-select" aria-label="Hora huecos hasta"></unu-select>
                 <span class="time-12h-colon">:</span>
-                <select id="select-ajuste-huecos-hasta-m" class="field time-12h-select" aria-label="Minuto huecos hasta"></select>
+                <unu-select id="select-ajuste-huecos-hasta-m" class="time-12h-select" aria-label="Minuto huecos hasta"></unu-select>
                 <button type="button" id="btn-ajuste-huecos-hasta-ampm" class="btn-ampm-toggle is-pm">PM</button>
               </div>
               <input type="hidden" id="ajuste-huecos-hasta" value="22:00">
@@ -877,6 +958,16 @@
       <span>Tareas</span>
     </button>
 
+    <button class="nav-tab" data-view="view-malla">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+        <path d="M14 17.5h7M17.5 14v7"></path>
+      </svg>
+      <span>Malla</span>
+    </button>
+
     <button class="nav-tab" data-view="view-ajustes">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <line x1="4" y1="6" x2="20" y2="6"></line>
@@ -960,9 +1051,9 @@
           <label class="form-label" for="class-curso">Asignatura registrada *</label>
           <button type="button" class="btn-text-action" id="btn-new-curso-from-class">+ Nueva asignatura</button>
         </div>
-        <select id="class-curso" class="field">
+        <unu-select id="class-curso">
           <option value="" disabled selected>Elige una asignatura…</option>
-        </select>
+        </unu-select>
         <div id="class-curso-preview" class="curso-preview hidden"></div>
       </div>
 
@@ -970,9 +1061,9 @@
       <div id="group-class-actividad" class="hidden">
         <div class="form-group" id="group-actividad-selector">
           <label class="form-label" for="select-actividad-existente">Actividad registrada o nueva</label>
-          <select id="select-actividad-existente" class="field">
+          <unu-select id="select-actividad-existente">
             <option value="__nueva__">+ Crear nueva actividad…</option>
-          </select>
+          </unu-select>
         </div>
         <div class="form-group" style="margin-top: 10px;">
           <label class="form-label" for="class-actividad-titulo">Nombre de la actividad / trabajo *</label>
@@ -980,13 +1071,13 @@
         </div>
         <div class="form-group" style="margin-top: 10px;">
           <label class="form-label" for="class-actividad-categoria">Categoría</label>
-          <select id="class-actividad-categoria" class="field">
+          <unu-select id="class-actividad-categoria">
             <option value="practicas">Prácticas Pre-Profesionales</option>
             <option value="trabajo">Trabajo / Empleo</option>
             <option value="estudio">Estudio personal / Asesoría</option>
             <option value="taller">Taller / Deporte / Salud</option>
             <option value="otro">Otro</option>
-          </select>
+          </unu-select>
         </div>
         <div class="form-group" style="margin-top: 10px;">
           <div class="form-label-row">
@@ -1033,7 +1124,7 @@
           <button type="button" class="day-chip" data-day="SABADO">Sáb</button>
           <button type="button" class="day-chip" data-day="DOMINGO">Dom</button>
         </div>
-        <select id="class-dia" class="field hidden" required aria-labelledby="label-class-dias">
+        <unu-select id="class-dia" class="hidden" required aria-labelledby="label-class-dias">
           <option value="LUNES">Lunes</option>
           <option value="MARTES">Martes</option>
           <option value="MIERCOLES">Miércoles</option>
@@ -1041,7 +1132,7 @@
           <option value="VIERNES">Viernes</option>
           <option value="SABADO">Sábado</option>
           <option value="DOMINGO">Domingo</option>
-        </select>
+        </unu-select>
         <div id="class-dias-hint" class="form-hint" style="margin-top: 5px;">Selecciona uno o varios días para repetir este horario.</div>
       </div>
 
@@ -1053,9 +1144,9 @@
             <span id="hint-hora-inicio" class="time-12h-badge">08:00 AM</span>
           </div>
           <div class="time-12h-picker-wrap">
-            <select id="select-hora-inicio-h" class="field time-12h-select" aria-label="Hora inicio"></select>
+            <unu-select id="select-hora-inicio-h" class="time-12h-select" aria-label="Hora inicio"></unu-select>
             <span class="time-12h-colon">:</span>
-            <select id="select-hora-inicio-m" class="field time-12h-select" aria-label="Minuto inicio"></select>
+            <unu-select id="select-hora-inicio-m" class="time-12h-select" aria-label="Minuto inicio"></unu-select>
             <button type="button" id="btn-hora-inicio-ampm" class="btn-ampm-toggle">AM</button>
           </div>
           <input type="time" id="class-hora-inicio" class="field hidden" aria-label="Hora de inicio en formato 24 horas" required value="08:00">
@@ -1066,9 +1157,9 @@
             <span id="hint-hora-fin" class="time-12h-badge">10:00 AM</span>
           </div>
           <div class="time-12h-picker-wrap">
-            <select id="select-hora-fin-h" class="field time-12h-select" aria-label="Hora fin"></select>
+            <unu-select id="select-hora-fin-h" class="time-12h-select" aria-label="Hora fin"></unu-select>
             <span class="time-12h-colon">:</span>
-            <select id="select-hora-fin-m" class="field time-12h-select" aria-label="Minuto fin"></select>
+            <unu-select id="select-hora-fin-m" class="time-12h-select" aria-label="Minuto fin"></unu-select>
             <button type="button" id="btn-hora-fin-ampm" class="btn-ampm-toggle">AM</button>
           </div>
           <input type="time" id="class-hora-fin" class="field hidden" aria-label="Hora de fin en formato 24 horas" required value="10:00">
@@ -1114,7 +1205,7 @@
 
       <div class="form-group" style="margin-top: 10px;">
         <label class="form-label" for="ciclo-fecha-inicio">Fecha de Inicio (Día Lunes) *</label>
-        <input type="date" id="ciclo-fecha-inicio" class="field" required enterkeyhint="done">
+        <unu-date id="ciclo-fecha-inicio" required aria-label="Fecha de inicio del ciclo"></unu-date>
         <span class="form-hint" id="ciclo-dia-aviso">El semestre universitario inicia en día lunes.</span>
       </div>
 
@@ -1207,7 +1298,7 @@
       <div class="form-row" style="margin-top: 10px;">
         <div class="form-group flex-1">
           <label class="form-label" for="curso-ciclo-academico">Ciclo del Plan (UNU)</label>
-          <select id="curso-ciclo-academico" class="field">
+          <unu-select id="curso-ciclo-academico">
             <option value="">Seleccionar ciclo…</option>
             <option value="I">Ciclo I</option>
             <option value="II">Ciclo II</option>
@@ -1220,14 +1311,14 @@
             <option value="IX">Ciclo IX</option>
             <option value="X">Ciclo X</option>
             <option value="Electivo">Electivo</option>
-          </select>
+          </unu-select>
         </div>
         <div class="form-group" style="width: 130px;">
           <label class="form-label" for="curso-tipo">Condición</label>
-          <select id="curso-tipo" class="field">
+          <unu-select id="curso-tipo">
             <option value="obligatorio" selected>Obligatorio</option>
             <option value="electivo">Electivo</option>
-          </select>
+          </unu-select>
         </div>
         <div class="form-group" style="width: 100px;">
           <label class="form-label" for="curso-grupo">Grupo</label>
@@ -1334,13 +1425,13 @@
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="task-curso">Curso</label>
-          <select id="task-curso" class="field">
+          <unu-select id="task-curso">
             <option value="">General / Otra</option>
-          </select>
+          </unu-select>
         </div>
         <div class="form-group">
           <label class="form-label" for="task-fecha">Fecha y Hora Límite *</label>
-          <input type="datetime-local" id="task-fecha" class="field" required enterkeyhint="next">
+          <unu-date id="task-fecha" time required aria-label="Fecha y hora límite"></unu-date>
         </div>
       </div>
 
@@ -1490,22 +1581,22 @@
     <form id="form-excepcion" class="modal-body" onsubmit="return false;">
       <div class="form-group">
         <label class="form-label" for="excepcion-tipo">Tipo de Excepción *</label>
-        <select id="excepcion-tipo" class="field" required>
+        <unu-select id="excepcion-tipo" required>
           <option value="feriado">Feriado o Día No Laborable (Todo el día)</option>
           <option value="cancelada">Clase Cancelada o Suspendida (Curso/Clase específica)</option>
-        </select>
+        </unu-select>
       </div>
 
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="excepcion-fecha">Fecha *</label>
-          <input type="date" id="excepcion-fecha" class="field" required enterkeyhint="next">
+          <unu-date id="excepcion-fecha" required aria-label="Fecha de la excepción"></unu-date>
         </div>
         <div class="form-group" id="excepcion-curso-group">
           <label class="form-label" for="excepcion-curso">Curso Afectado</label>
-          <select id="excepcion-curso" class="field">
+          <unu-select id="excepcion-curso">
             <option value="">Aplica a todas las clases</option>
-          </select>
+          </unu-select>
         </div>
       </div>
 
@@ -1545,24 +1636,24 @@
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="evento-tipo">Tipo *</label>
-          <select id="evento-tipo" class="field" required>
+          <unu-select id="evento-tipo" required>
             <option value="parcial">Examen Parcial</option>
             <option value="final">Examen Final</option>
             <option value="practica">Práctica Calificada</option>
             <option value="entrega">Entrega de Trabajo / Proyecto</option>
             <option value="otro">Otro Evento</option>
-          </select>
+          </unu-select>
         </div>
         <div class="form-group">
           <label class="form-label" for="evento-curso">Curso Asociado *</label>
-          <select id="evento-curso" class="field" required></select>
+          <unu-select id="evento-curso" required></unu-select>
         </div>
       </div>
 
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="evento-fecha">Fecha *</label>
-          <input type="date" id="evento-fecha" class="field" required enterkeyhint="next">
+          <unu-date id="evento-fecha" required aria-label="Fecha del evento"></unu-date>
         </div>
         <div class="form-group">
           <label class="form-label" for="evento-hora">Hora (opcional)</label>
@@ -1745,6 +1836,77 @@
   </div>
 </div>
 
+<!-- MODAL DE ESTADO DE CURSO DE LA MALLA -->
+<div id="modal-malla-curso-backdrop" class="modal-backdrop hidden">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="malla-curso-titulo">
+    <div class="modal-header">
+      <div>
+        <h3 id="malla-curso-titulo">Curso</h3>
+        <p class="modal-subtitle">Estado, nota y período en tu malla</p>
+      </div>
+      <button class="btn-icon-close" id="btn-close-malla-curso" type="button" aria-label="Cerrar modal">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+
+    <form id="form-malla-curso" class="modal-body" onsubmit="return false;">
+      <input type="hidden" id="malla-curso-codigo">
+      <div class="form-group">
+        <label class="form-label" for="malla-curso-estado">Estado *</label>
+        <unu-select id="malla-curso-estado" required>
+          <option value="PEND">Pendiente</option>
+          <option value="CURSANDO">En curso</option>
+          <option value="APROB">Aprobado</option>
+          <option value="DESAP">Desaprobado</option>
+          <option value="EQUIV">Convalidado</option>
+        </unu-select>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="malla-curso-nota">Nota final (0 a 20)</label>
+          <input type="text" id="malla-curso-nota" class="field" inputmode="decimal" placeholder="Ej.: 15" autocomplete="off" enterkeyhint="next">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="malla-curso-periodo">Período</label>
+          <input type="text" id="malla-curso-periodo" class="field" placeholder="Ej.: 2026-I" autocomplete="off" enterkeyhint="done">
+        </div>
+      </div>
+      <div id="malla-curso-error" class="form-error hidden" role="alert"></div>
+      <div class="modal-actions" style="margin-top: 14px; display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn-secondary" id="btn-cancel-malla-curso">Cancelar</button>
+        <button type="button" class="btn-primary" id="btn-guardar-malla-curso">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL PARA PEGAR EL TEXTO DEL INFORME ACADÉMICO -->
+<div id="modal-malla-texto-backdrop" class="modal-backdrop hidden">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="malla-texto-titulo">
+    <div class="modal-header">
+      <div>
+        <h3 id="malla-texto-titulo">Pegar texto del informe</h3>
+        <p class="modal-subtitle">Avance curricular o boleta de matrícula, o el JSON exportado</p>
+      </div>
+      <button class="btn-icon-close" id="btn-malla-texto-cerrar" type="button" aria-label="Cerrar modal">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+
+    <form class="modal-body" onsubmit="return false;">
+      <div class="form-group">
+        <label class="form-label" for="malla-texto-area">Texto del informe *</label>
+        <textarea id="malla-texto-area" class="field" rows="7" placeholder="Ej.: abre el PDF, selecciona todo (Ctrl+A), copia (Ctrl+C) y pega aquí." autocomplete="off"></textarea>
+        <span class="form-hint">Se procesa en tu dispositivo. Los cursos en curso nunca reemplazan a los ya aprobados.</span>
+      </div>
+      <div class="modal-actions" style="margin-top: 14px; display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn-secondary" id="btn-malla-texto-cancelar">Cancelar</button>
+        <button type="button" class="btn-primary" id="btn-malla-texto-importar">Importar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- NOTIFICACIÓN TIPO DYNAMIC ISLAND -->
 <div id="toast" class="toast hidden"></div>
 
@@ -1756,6 +1918,7 @@
 <script defer src="lib/notificaciones.js"></script>
 <script defer src="lib/miHorario2026II.js"></script>
 <script defer src="lib/icsExport.js"></script>
+<script defer src="lib/feriadosPeru.js"></script>
 <script defer src="lib/asistencia.js"></script>
 <script defer src="lib/prioridad.js"></script>
 <script defer src="lib/rendimiento.js"></script>
@@ -1772,6 +1935,11 @@
 <script defer src="lib/views/horarioView.js"></script>
 <script defer src="lib/views/cursosView.js"></script>
 <script defer src="lib/views/tareasView.js"></script>
+<script defer src="lib/mallaCurricular2024.js"></script>
+<script defer src="lib/mallaParser.js"></script>
+<script defer src="lib/customControls.js"></script>
+<script defer src="lib/views/mallaView.js"></script>
+<script defer src="lib/spotlightTour.js"></script>
 <script defer src="lib/focusTimer.js"></script>
 <script defer src="lib/supabaseSync.js"></script>
 <script defer src="lib/ecosistema.js"></script>

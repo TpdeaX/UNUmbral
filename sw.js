@@ -1,5 +1,5 @@
 // Service Worker para funcionamiento 100% offline con actualización en segundo plano y notificaciones PWA
-const CACHE_NAME = "unumbral-tpdeax-v7";
+const CACHE_NAME = "unumbral-tpdeax-v8";
 const ASSETS = [
   "./",
   "./index.html",
@@ -19,6 +19,7 @@ const ASSETS = [
   "./lib/notificaciones.js",
   "./lib/miHorario2026II.js",
   "./lib/icsExport.js",
+  "./lib/feriadosPeru.js",
   "./lib/asistencia.js",
   "./lib/prioridad.js",
   "./lib/rendimiento.js",
@@ -35,7 +36,12 @@ const ASSETS = [
   "./lib/views/hoyView.js",
   "./lib/views/horarioView.js",
   "./lib/views/cursosView.js",
-  "./lib/views/tareasView.js"
+  "./lib/views/tareasView.js",
+  "./lib/views/mallaView.js",
+  "./lib/mallaCurricular2024.js",
+  "./lib/mallaParser.js",
+  "./lib/customControls.js",
+  "./lib/spotlightTour.js"
 ];
 
 self.addEventListener("install", (e) => {
