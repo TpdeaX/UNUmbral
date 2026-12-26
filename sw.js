@@ -55,7 +55,9 @@ self.addEventListener("activate", (e) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((k) => {
-          if (k !== CACHE_NAME) return caches.delete(k);
+          // Solo las copias propias: las otras apps del ecosistema viven en la misma dirección.
+          // `umbral-` y `uniflow-` son nombres antiguos de esta misma app.
+          if (/^(unumbral|umbral|uniflow)-/.test(k) && k !== CACHE_NAME) return caches.delete(k);
         })
       );
     }).then(() => self.clients.claim())
