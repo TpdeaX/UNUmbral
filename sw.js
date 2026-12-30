@@ -1,5 +1,5 @@
 // Service Worker para funcionamiento 100% offline con actualización en segundo plano y notificaciones PWA
-const CACHE_NAME = "unumbral-tpdeax-v8";
+const CACHE_NAME = "unumbral-tpdeax-v9";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +12,7 @@ const ASSETS = [
   "./icon.png",
   "./lib/dexie.min.js",
   "./lib/ecosistema.js",
+  "./lib/cloudSession.js",
   "./lib/supabaseSync.js",
   "./lib/plataforma.js",
   "./lib/ajustes.js",

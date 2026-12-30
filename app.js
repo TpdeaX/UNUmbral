@@ -119,6 +119,18 @@ function sanitizarNota(v) {
   return Math.round(n * 100) / 100;
 }
 
+/** Lo importado (archivo, QR o nube) no puede colar HTML: ningún texto abre una etiqueta, y lo que va en atributos pierde las comillas. */
+function limpiarImportado(valor, clave = "") {
+  if (Array.isArray(valor)) return valor.map((v) => limpiarImportado(v, clave));
+  if (valor && typeof valor === "object") {
+    return Object.fromEntries(Object.entries(valor).map(([k, v]) => [k, limpiarImportado(v, k)]));
+  }
+  if (typeof valor !== "string") return valor;
+  // Solo "<" seguido de letra, "/", "!" o "?" abre una etiqueta: "x < 5" queda igual.
+  const texto = valor.replace(/<(?=[a-z!/?])/gi, "‹");
+  return /^(id|tipo|color)$|_id$|^fecha|^hora|^dia/.test(clave) ? texto.replace(/[<>"']/g, "") : texto;
+}
+
 function sanitizarCursoImportado(c) {
   if (!c || typeof c !== "object") return null;
   const nombre = String(c.nombre || "").trim();
@@ -5618,7 +5630,7 @@ async function importScheduleFromFriends(file) {
   if (!file) return;
   try {
     const text = await file.text();
-    const data = JSON.parse(text);
+    const data = limpiarImportado(JSON.parse(text));
 
     if (!data || (!Array.isArray(data.clases) && !Array.isArray(data.cursos))) {
       throw new Error("El archivo no tiene el formato de horario compatible.");
@@ -6179,6 +6191,7 @@ async function procesarTextoQrEscaneado(rawText) {
 }
 
 async function ejecutarImportacionHorario(data) {
+  data = limpiarImportado(data);
   const existentes = await db.cursos.toArray();
   const clasesExistentes = await db.clases.toArray();
   let cicloActivo = await obtenerCicloActivo();
@@ -6301,6 +6314,7 @@ async function buildFullBackupPayload() {
 }
 
 async function applyBackupPayload(data) {
+  data = limpiarImportado(data);
   if (data.theme === "dark" || data.theme === "light") {
     applyTheme(data.theme);
   }
@@ -6431,7 +6445,28 @@ function cargarSupabaseAjustesUI() {
       ? `Conectado al espacio «${cfg.spaceCode}»${lastTs ? ` · Último sync: ${new Date(lastTs).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : ""}`
       : "Solo almacenamiento local (IndexedDB). Pega tu URL y Anon Key o usa «Pegar llave rápida» desde el Directorio.";
   }
+  refreshCloudSessionUI();
   refreshCloudBadgeUI();
+}
+
+function refreshCloudSessionUI() {
+  const s = UNUmbralCloudSession.getSession(UNUmbralCloudSync.getCloudConfig().supabaseUrl);
+  const form = $("#sb-login");
+  const logged = $("#sb-logged");
+  if (!form || !logged) return;
+  form.hidden = Boolean(s);
+  logged.hidden = !s;
+  logged.style.display = s ? "flex" : "none";
+  $("#sb-logged-text").textContent = s ? `Sesión iniciada como ${s.email}` : "";
+}
+
+function saveCloudFields() {
+  UNUmbralCloudSync.saveCloudConfig({
+    supabaseUrl: ($("#sb-url") && $("#sb-url").value) || "",
+    supabaseAnonKey: ($("#sb-key") && $("#sb-key").value) || "",
+    spaceCode: ($("#sb-space") && $("#sb-space").value) || "mi-espacio",
+    autoSync: $("#sb-auto") ? $("#sb-auto").checked : true
+  });
 }
 
 async function pushUmbralToCloud(manual = false) {
@@ -6441,9 +6476,19 @@ async function pushUmbralToCloud(manual = false) {
     return { ok: false, message: "Completa URL, Anon Key y código de espacio." };
   }
   if (!manual && !cfg.autoSync) return { ok: false, message: "Auto-sync desactivado." };
+  // Un equipo que nunca sincronizó trae primero lo de la nube: si no, su horario vacío la pisaría.
+  if (!UNUmbralCloudSync.getLastCloudSyncAt()) {
+    const remote = await pullUmbralFromCloud(false);
+    if (!remote.ok) {
+      refreshCloudBadgeUI("Sin subir");
+      const status = $("#sb-status-text");
+      if (status && manual) status.textContent = remote.message;
+      return remote;
+    }
+  }
   const payload = await buildFullBackupPayload();
   const res = await UNUmbralCloudSync.pushEcosystemScope("unumbral_backup", payload, Date.now());
-  refreshCloudBadgeUI();
+  refreshCloudBadgeUI(res.ok ? undefined : "Sin subir");
   const stEl = $("#sb-status-text");
   if (stEl && manual) stEl.textContent = res.message;
   return res;
@@ -8043,15 +8088,42 @@ function wireSettingsEvents() {
   if (btnSbSave) {
     btnSbSave.addEventListener("click", async () => {
       if (typeof UNUmbralCloudSync === "undefined") return;
-      UNUmbralCloudSync.saveCloudConfig({
-        supabaseUrl: ($("#sb-url") && $("#sb-url").value) || "",
-        supabaseAnonKey: ($("#sb-key") && $("#sb-key").value) || "",
-        spaceCode: ($("#sb-space") && $("#sb-space").value) || "mi-espacio",
-        autoSync: $("#sb-auto") ? $("#sb-auto").checked : true
-      });
+      saveCloudFields();
       cargarSupabaseAjustesUI();
       const res = await pushUmbralToCloud(true);
       showToast(res.message, !res.ok);
+    });
+  }
+
+  const loginForm = $("#sb-login");
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      saveCloudFields();
+      const cfg = UNUmbralCloudSync.getCloudConfig();
+      if (!UNUmbralCloudSync.isCloudConfigured(cfg)) {
+        showToast("Completa primero URL, Anon Key y código de espacio.", true);
+        return;
+      }
+      const button = loginForm.querySelector('button[type="submit"]');
+      button.disabled = true;
+      const res = await UNUmbralCloudSession.signIn(cfg, $("#sb-email").value, $("#sb-pass").value);
+      button.disabled = false;
+      showToast(res.message, !res.ok);
+      if (!res.ok) return;
+      $("#sb-pass").value = "";
+      cargarSupabaseAjustesUI();
+      await pullUmbralFromCloud(false);
+    });
+  }
+
+  const btnSbLogout = $("#btn-sb-logout");
+  if (btnSbLogout) {
+    btnSbLogout.addEventListener("click", async () => {
+      const ok = await confirmDialog("Cerrar sesión", "Dejará de sincronizar hasta que vuelvas a entrar, también en las otras apps web de este navegador. Tus datos locales se conservan.");
+      if (!ok) return;
+      UNUmbralCloudSession.signOut(UNUmbralCloudSync.getCloudConfig());
+      cargarSupabaseAjustesUI();
     });
   }
 
@@ -8456,7 +8528,8 @@ async function init() {
     void syncUmbralEcoSnapshot();
     try {
       const skipAuto = localStorage.getItem("unumbral_skip_auto_preset_2026_2") === "1";
-      if (!skipAuto) {
+      // Con la nube configurada no se carga sola: al iniciar sesión duplicaría tus cursos.
+      if (!skipAuto && !(typeof UNUmbralCloudSync !== "undefined" && UNUmbralCloudSync.isCloudConfigured())) {
         const [totalCursos, totalClases] = await Promise.all([db.cursos.count(), db.clases.count()]);
         if (totalCursos === 0 && totalClases === 0) {
           await cargarMiHorario2026II({
