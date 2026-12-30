@@ -855,6 +855,23 @@
           </div>
           <input type="checkbox" id="sb-auto" class="toggle-checkbox" checked>
         </label>
+        <form id="sb-login" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-hairline);">
+          <div class="form-row">
+            <div class="form-group flex-1">
+              <label class="form-label" for="sb-email">Correo de tu usuario en Supabase</label>
+              <input type="email" id="sb-email" class="field" placeholder="Ej.: tu@correo.com" autocomplete="username" required>
+            </div>
+            <div class="form-group flex-1">
+              <label class="form-label" for="sb-pass">Contraseña</label>
+              <input type="password" id="sb-pass" class="field" placeholder="La que pusiste en Supabase" autocomplete="current-password" required>
+            </div>
+          </div>
+          <button type="submit" class="btn-primary btn-sm" style="margin-top: 8px;">Iniciar sesión</button>
+        </form>
+        <div id="sb-logged" hidden style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-hairline); display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+          <span id="sb-logged-text" style="font-size: 12.5px;"></span>
+          <button type="button" id="btn-sb-logout" class="btn-secondary btn-sm">Cerrar sesión</button>
+        </div>
         <p id="sb-status-text" style="margin-top: 10px; font-size: 12.5px; color: var(--text-secondary);">Solo almacenamiento local (IndexedDB).</p>
         <div class="settings-card-actions" style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px;">
           <button type="button" id="btn-sb-save-sync" class="btn-primary btn-sm">Guardar y subir ahora</button>
@@ -1941,6 +1958,7 @@
 <script defer src="lib/views/mallaView.js"></script>
 <script defer src="lib/spotlightTour.js"></script>
 <script defer src="lib/focusTimer.js"></script>
+<script defer src="lib/cloudSession.js"></script>
 <script defer src="lib/supabaseSync.js"></script>
 <script defer src="lib/ecosistema.js"></script>
 <script defer src="app.js"></script>
