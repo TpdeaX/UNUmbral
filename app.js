@@ -119,14 +119,16 @@ function sanitizarNota(v) {
   return Math.round(n * 100) / 100;
 }
 
-/** Lo importado (archivo o nube) no puede colar HTML en ids, fechas y horas, que se pintan sin escapar. */
+/** Lo importado (archivo, QR o nube) no puede colar HTML: ningún texto abre una etiqueta, y lo que va en atributos pierde las comillas. */
 function limpiarImportado(valor, clave = "") {
   if (Array.isArray(valor)) return valor.map((v) => limpiarImportado(v, clave));
   if (valor && typeof valor === "object") {
     return Object.fromEntries(Object.entries(valor).map(([k, v]) => [k, limpiarImportado(v, k)]));
   }
-  if (typeof valor === "string" && /^(id|tipo|color)$|_id$|^fecha|^hora/.test(clave)) return valor.replace(/[<>"']/g, "");
-  return valor;
+  if (typeof valor !== "string") return valor;
+  // Solo "<" seguido de letra, "/", "!" o "?" abre una etiqueta: "x < 5" queda igual.
+  const texto = valor.replace(/<(?=[a-z!/?])/gi, "‹");
+  return /^(id|tipo|color)$|_id$|^fecha|^hora|^dia/.test(clave) ? texto.replace(/[<>"']/g, "") : texto;
 }
 
 function sanitizarCursoImportado(c) {
@@ -6474,6 +6476,16 @@ async function pushUmbralToCloud(manual = false) {
     return { ok: false, message: "Completa URL, Anon Key y código de espacio." };
   }
   if (!manual && !cfg.autoSync) return { ok: false, message: "Auto-sync desactivado." };
+  // Un equipo que nunca sincronizó trae primero lo de la nube: si no, su horario vacío la pisaría.
+  if (!UNUmbralCloudSync.getLastCloudSyncAt()) {
+    const remote = await pullUmbralFromCloud(false);
+    if (!remote.ok) {
+      refreshCloudBadgeUI("Sin subir");
+      const status = $("#sb-status-text");
+      if (status && manual) status.textContent = remote.message;
+      return remote;
+    }
+  }
   const payload = await buildFullBackupPayload();
   const res = await UNUmbralCloudSync.pushEcosystemScope("unumbral_backup", payload, Date.now());
   refreshCloudBadgeUI(res.ok ? undefined : "Sin subir");
