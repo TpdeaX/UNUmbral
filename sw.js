@@ -1,5 +1,6 @@
 // Service Worker para funcionamiento 100% offline con actualización en segundo plano y notificaciones PWA
-const CACHE_NAME = "unumbral-tpdeax-v9";
+const CACHE_NAME = "unumbral-tpdeax-v10";
+const RED_MAX_MS = 2500; // con señal débil, la copia guardada responde sin hacer esperar
 const ASSETS = [
   "./",
   "./index.html",
@@ -10,6 +11,9 @@ const ASSETS = [
   "./icon-192.png",
   "./icon-512.png",
   "./icon.png",
+  "./favicon.svg",
+  "./favicon.ico",
+  "./apple-touch-icon.png",
   "./lib/dexie.min.js",
   "./lib/ecosistema.js",
   "./lib/cloudSession.js",
@@ -31,13 +35,6 @@ const ASSETS = [
   "./lib/pako.min.js",
   "./lib/qr.js",
   "./lib/deeplink.js",
-  "./lib/services/tareasService.js",
-  "./lib/services/cursosService.js",
-  "./lib/services/asistenciaService.js",
-  "./lib/views/hoyView.js",
-  "./lib/views/horarioView.js",
-  "./lib/views/cursosView.js",
-  "./lib/views/tareasView.js",
   "./lib/views/mallaView.js",
   "./lib/mallaCurricular2024.js",
   "./lib/mallaParser.js",
@@ -66,20 +63,33 @@ self.addEventListener("activate", (e) => {
 });
 
 self.addEventListener("fetch", (e) => {
-  if (e.request.method !== "GET") return;
-  const reqUrl = new URL(e.request.url);
-  if (reqUrl.origin !== self.location.origin) return;
-  e.respondWith(
-    fetch(e.request)
-      .then((response) => {
-        if (response && response.status === 200) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(e.request).then((cached) => cached || caches.match("./index.html")))
-  );
+  // Solo lo de esta app: las demás del ecosistema comparten dominio.
+  if (e.request.method !== "GET" || !e.request.url.startsWith(self.registration.scope)) return;
+  const red = fetch(e.request).then((response) => {
+    if (response && response.status === 200) {
+      const copy = response.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy));
+    }
+    return response;
+  });
+  e.waitUntil(red.then(() => {}, () => {})); // la copia se actualiza aunque ya se haya respondido
+
+  e.respondWith((async () => {
+    let temporizador;
+    const limite = new Promise((resolve) => { temporizador = setTimeout(resolve, RED_MAX_MS); });
+    try {
+      const aTiempo = await Promise.race([red, limite]);
+      if (aTiempo) return aTiempo;
+    } catch (_) {
+      // sin red: se usa la copia
+    } finally {
+      clearTimeout(temporizador);
+    }
+    const cache = await caches.open(CACHE_NAME);
+    const copia = (await cache.match(e.request))
+      || (e.request.mode === "navigate" ? await cache.match("./index.html") : undefined);
+    return copia || red; // sin copia, se sigue esperando a la red
+  })());
 });
 
 self.addEventListener("notificationclick", (e) => {
@@ -88,27 +98,26 @@ self.addEventListener("notificationclick", (e) => {
   const action = e.action || "";
   notif.close();
 
-  const targetHash = extra.tipo === "tarea" ? "#tareas" : "#hoy";
+  const vista = extra.tipo === "tarea" ? "tareas" : "hoy";
 
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
-        if ("focus" in client) {
+        // Solo ventanas de esta app, no de otra del mismo dominio.
+        if (client.url.startsWith(self.registration.scope) && "focus" in client) {
           await client.focus();
-          if (action) {
-            client.postMessage({
-              type: "UNUMBRAL_NOTIF_ACTION",
-              action,
-              extra,
-              title: notif.title,
-              body: notif.body
-            });
-          }
+          client.postMessage({
+            type: "UNUMBRAL_NOTIF_ACTION",
+            action,
+            extra,
+            title: notif.title,
+            body: notif.body
+          });
           return;
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(`./${targetHash}`);
+        return self.clients.openWindow(`./?ver=${vista}`);
       }
     })
   );

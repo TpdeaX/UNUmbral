@@ -25,7 +25,8 @@ module.exports = defineConfig({
     }
   ],
   webServer: {
-    command: "python -m http.server 8080",
+    command: "node scripts/dev-server.mjs",
+    env: { PORT: "8080" },
     port: 8080,
     reuseExistingServer: true
   }

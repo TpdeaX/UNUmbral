@@ -35,6 +35,12 @@ const filesToCopy = [
   "icon-192.png",
   "icon-512.png",
   "icon.png",
+  "favicon.svg",
+  "favicon.ico",
+  "apple-touch-icon.png",
+  "robots.txt",
+  "sitemap.xml",
+  "llms.txt",
   "sw.js"
 ];
 

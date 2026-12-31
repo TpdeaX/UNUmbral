@@ -16,6 +16,13 @@ test("parsearRutaDeepLink reconoce URLs nativas unumbral:// y hashes web", () =>
   assert.equal(parsearRutaDeepLink("unumbral://ruta-desconocida").accion, "ninguna");
 });
 
+test("UNU-44: ?ver=, malla y solo segmentos exactos", () => {
+  assert.equal(parsearRutaDeepLink("https://x.github.io/UNUmbral/?ver=malla").accion, "malla");
+  assert.equal(parsearRutaDeepLink("unumbral://malla").accion, "malla");
+  assert.equal(parsearRutaDeepLink("https://hoy.example.com/horarios-viejos/").accion, "ninguna");
+  assert.equal(parsearRutaDeepLink("#ahoy").accion, "ninguna");
+});
+
 test("ejecutarAccionDeepLink invoca el callback correspondiente", () => {
   let tareaAbierta = false;
   let hoyAbierto = false;

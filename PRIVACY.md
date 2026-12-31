@@ -1,7 +1,7 @@
 # Política de Privacidad de UNUmbral
 
-> **Última actualización:** 30 de octubre de 2026  
-> **En resumen:** UNUmbral funciona 100% en tu dispositivo y sin conexión a internet. Tus notas, horarios, tareas y datos personales nunca salen de tu teléfono o computadora.
+> **Última actualización:** 31 de diciembre de 2026  
+> **En resumen:** UNUmbral funciona en tu dispositivo y sin conexión. Tus datos solo salen de él si activas la sincronización con tu propio proyecto de Supabase o si compartes un archivo o un QR.
 
 ---
 
@@ -9,16 +9,16 @@
 
 **UNUmbral** es una aplicación diseñada para que los estudiantes universitarios organicen sus clases, horarios, asistencias, calificaciones y tareas pendientes.
 
-A diferencia de otras aplicaciones que guardan tu información en internet, UNUmbral funciona de manera totalmente local:
-* **No usamos servidores en la nube:** No guardamos tus datos en computadoras externas.
-* **No te pedimos registrarte:** No necesitas crear usuarios, correos ni contraseñas.
-* **Funciona sin internet:** Puedes usar todas las funciones de la aplicación sin conexión de datos o Wi-Fi.
+Por defecto todo es local:
+* **Sin cuenta:** no necesitas registrarte para usar la aplicación.
+* **Funciona sin internet:** todas las funciones locales van sin datos ni Wi-Fi.
+* **Sincronización opcional:** si la configuras con tu proyecto de Supabase, tus datos (ciclos, cursos, notas, tareas, asistencias y ajustes) se copian a ese proyecto para usarlos en otros equipos. Tú administras ese proyecto y su acceso; para desactivarla, cierra sesión y borra la configuración de la nube.
 
 ---
 
 ## 2. ¿Dónde se guarda tu información?
 
-Todo lo que ingresas en la aplicación se almacena únicamente en la memoria interna de tu propio celular o navegador web:
+Todo lo que ingresas en la aplicación se almacena en la memoria interna de tu propio celular o navegador web:
 * Tus asignaturas, profesores, salones, créditos y ciclo de estudio.
 * Tus horarios semanales y actividades personales.
 * Tus notas y calificaciones de exámenes o prácticas.
@@ -26,7 +26,7 @@ Todo lo que ingresas en la aplicación se almacena únicamente en la memoria int
 * Tus tareas y recordatorios pendientes.
 * Los datos de perfil que decidas colocar de forma voluntaria en los ajustes.
 
-**Nadie más tiene acceso a estos datos**, salvo tú mismo desde tu propio dispositivo.
+Sin sincronización, **nadie más tiene acceso a estos datos**. La app también comparte un resumen (sin notas) con las otras apps del ecosistema que viven en el mismo dominio de tu navegador.
 
 ---
 
@@ -45,7 +45,7 @@ Las alertas que te avisan antes de que empiece una clase o venza una tarea son p
 ## 4. Compartir horarios con total tranquilidad
 
 Cuando usas la opción de compartir tu horario mediante código QR o imagen:
-* **Solo se comparte lo académico común:** Únicamente los nombres de los cursos, salones, profesores, ciclo y los horarios semanales de clase.
+* **Solo se comparte lo académico común:** Únicamente los nombres de los cursos, salones, profesores, comentarios del curso, ciclo y los horarios semanales de clase.
 * **Tus notas y vida personal están protegidas:** Tus calificaciones, asistencias acumuladas, tareas y datos personales **jamás se incluyen** en el código QR.
 
 ---
@@ -54,7 +54,7 @@ Cuando usas la opción de compartir tu horario mediante código QR o imagen:
 
 * **Cero anuncios:** No mostramos publicidad ni trabajamos con agencias comerciales.
 * **Cero rastreo:** No grabamos lo que haces, no medimos clics ni registramos estadísticas de uso.
-* **Sin venta de datos:** Al no recopilar información, es imposible que se venda o comparta con empresas terceras.
+* **Sin venta de datos:** el proyecto no recibe tu información. Las tipografías se cargan desde Google Fonts cuando hay conexión.
 
 ---
 
@@ -62,21 +62,18 @@ Cuando usas la opción de compartir tu horario mediante código QR o imagen:
 
 Tú decides qué hacer con tu información en todo momento:
 * **Guardar una copia de seguridad:** Puedes descargar un archivo con todos tus datos desde la sección *Compartir* para respaldarlo en tu computadora o pasarlo a otro teléfono.
-* **Borrar todo:** Si decides no usar más la app o deseas empezar desde cero, puedes entrar a la pestaña *Ajustes* y presionar **"Vaciar Base de Datos"**. Toda tu información se borrará de forma permanente e inmediata de tu dispositivo.
+* **Borrar todo:** Si decides no usar más la app o deseas empezar desde cero, puedes entrar a la pestaña *Ajustes* y presionar **"Vaciar Base de Datos"**. Toda tu información se borrará de forma permanente de tu dispositivo y, si la sincronización está activa, también de la nube.
 
 ---
 
 ## 7. Código Abierto y Transparencia
 
-UNUmbral es un proyecto transparente y de código abierto bajo la licencia **MIT**. Cualquier persona puede revisar el código de la aplicación y comprobar que no realiza conexiones ocultas a internet ni envía información a servidores externos:
+UNUmbral es un proyecto de código abierto bajo la licencia **MIT**. Puedes revisar qué conexiones hace:
 
-👉 Repositorio oficial: [https://github.com/TeVerde29/unumbral](https://github.com/TeVerde29/unumbral)
+👉 Repositorio: [https://github.com/TpdeaX/UNUmbral](https://github.com/TpdeaX/UNUmbral)
 
 ---
 
 ## 8. Dudas o Contacto
 
-Si tienes alguna pregunta sobre el funcionamiento de la aplicación o sugerencias para mejorarla:
-* **Autor:** Té Verde
-* **GitHub:** [@TeVerde29](https://github.com/TeVerde29)
-* **Correo de contacto:** [hikih020@gmail.com](mailto:hikih020@gmail.com)
+Abre un aviso en [GitHub](https://github.com/TpdeaX/UNUmbral/issues). El proyecto original es de [Té Verde](https://github.com/TeVerde29) (licencia MIT).

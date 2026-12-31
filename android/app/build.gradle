@@ -17,28 +17,30 @@ android {
         }
     }
 
+    // La firma sale del entorno (secrets del CI); ninguna contraseña vive en el repo.
+    def keystoreFile = file('../unumbral-release-key.jks')
+    def keystorePassword = System.getenv('UNUMBRAL_KEYSTORE_PASSWORD')
+    def puedeFirmar = keystoreFile.exists() && keystorePassword
+
     signingConfigs {
         release {
-            def keystoreFile = file('../unumbral-release-key.jks')
-            if (keystoreFile.exists()) {
+            if (puedeFirmar) {
                 storeFile keystoreFile
-                storePassword 'unumbral2026'
-                keyAlias 'unumbral'
-                keyPassword 'unumbral2026'
+                storePassword keystorePassword
+                keyAlias System.getenv('UNUMBRAL_KEY_ALIAS') ?: 'unumbral'
+                keyPassword System.getenv('UNUMBRAL_KEY_PASSWORD') ?: keystorePassword
             }
         }
     }
 
     buildTypes {
         debug {
-            def keystoreFile = file('../unumbral-release-key.jks')
-            if (keystoreFile.exists()) {
+            if (puedeFirmar) {
                 signingConfig signingConfigs.release
             }
         }
         release {
-            def keystoreFile = file('../unumbral-release-key.jks')
-            if (keystoreFile.exists()) {
+            if (puedeFirmar) {
                 signingConfig signingConfigs.release
             }
             minifyEnabled false

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.supabase.co;">
-  <meta name="theme-color" content="#F4F6EE">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.supabase.co;">
+  <meta name="theme-color" content="#FAFBF8">
   <meta name="color-scheme" content="light dark">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,8 +25,9 @@
   <meta name="twitter:description" content="Organizador universitario 100% offline con horario semanal en 12 horas AM/PM, colores pasteles, calculadora de notas y entregas priorizadas.">
   <meta name="twitter:image" content="https://tpdeax.github.io/UNUmbral/icon-512.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/png" href="icon-192.png">
-  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="estilos.css">
   <script type="application/ld+json">
   {
@@ -47,6 +48,7 @@
   </script>
 </head>
 <body>
+  <button type="button" class="skip-link" id="btn-saltar">Saltar al contenido</button>
 
 <div id="app" class="app-container">
 
@@ -68,9 +70,6 @@
       <span class="eco-swatch is-arena" aria-hidden="true"></span>
       <span class="eco-label-full">OMNI ARENA</span><span class="eco-label-short">Arena</span>
     </a>
-    <a class="eco-switch-link is-sos" id="top-link-calm" data-eco-app="calm" href="../atelier-diario/">
-      <span class="eco-label-full">SOS Calma</span><span class="eco-label-short">SOS Calma</span>
-    </a>
   </nav>
 
   <!-- BARRA SUPERIOR -->
@@ -88,6 +87,10 @@
     </div>
 
     <div class="header-actions">
+      <a class="eco-switch-link is-sos" id="top-link-calm" data-eco-app="calm" href="../atelier-diario/?ver=calm&amp;sos=1" aria-label="SOS Calma">
+        <span class="eco-label-full">SOS Calma</span><span class="eco-label-short">SOS</span>
+      </a>
+
       <button id="btn-cloud-pill" class="cloud-header-pill" type="button" title="Sincronización Supabase">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path></svg>
         <span id="cloud-header-label">Local</span>
@@ -126,7 +129,7 @@
   </header>
 
   <!-- CONTENIDO PRINCIPAL SCROLLABLE -->
-  <main class="main-content" id="main-content">
+  <main class="main-content" id="main-content" tabindex="-1">
 
     <!-- VISTA 1: HOY (DASHBOARD EN TIEMPO REAL) -->
     <section id="view-hoy" class="view-panel active">
@@ -222,7 +225,7 @@
             </div>
             <div class="eco-bridge-row">
               <a id="eco-link-atelier" class="eco-link-chip" href="../atelier-diario/">Atelier Diario (Lectura y Voz)</a>
-              <a id="eco-link-calm" class="eco-link-chip is-calm" href="../atelier-diario/#calm">SOS Calma</a>
+              <a id="eco-link-calm" class="eco-link-chip is-calm" href="../atelier-diario/?ver=calm&amp;sos=1">SOS Calma</a>
               <a id="eco-link-arena" class="eco-link-chip" href="../omni-arena/">OMNI ARENA (2D/3D)</a>
             </div>
           </div>
@@ -292,6 +295,11 @@
         </div>
       </div>
 
+      <div id="ciclo-vista-wrap" class="form-group hidden">
+        <label class="form-label" for="select-ciclo-vista">Ciclo que estás viendo</label>
+        <unu-select id="select-ciclo-vista"></unu-select>
+      </div>
+
       <!-- Resumen general del ciclo -->
       <div id="cursos-resumen" class="courses-overview hidden"></div>
 
@@ -335,7 +343,7 @@
 
       <div class="search-box" id="tasks-search-container" style="margin-top: 6px; margin-bottom: 14px;">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-        <input type="search" id="input-search-tasks" placeholder="Buscar por título o materia…" aria-label="Buscar tareas por título o materia" autocomplete="off" enterkeyhint="search">
+        <input type="search" id="input-search-tasks" placeholder="Ej.: Guía 3 o Cálculo II" aria-label="Buscar tareas por título o materia" autocomplete="off" enterkeyhint="search">
       </div>
 
       <!-- Chips de filtro con iconos SVG -->
@@ -375,34 +383,8 @@
             <span>Asignatura</span>
           </span>
 
-          <!-- Selector interactivo personalizado -->
           <div class="subject-dropdown-wrapper">
-            <button type="button" id="btn-subject-dropdown-toggle" class="subject-select-btn" aria-haspopup="listbox" aria-expanded="false" title="Filtrar tareas por asignatura">
-              <span class="subject-select-indicator" id="subject-indicator-dot"></span>
-              <span class="subject-select-text" id="subject-current-label">Todas las materias</span>
-              <span class="subject-select-badge" id="subject-current-count">0</span>
-              <svg class="subject-select-chevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </button>
-
-            <!-- Menú flotante / Popover de asignaturas -->
-            <div id="subject-dropdown-menu" class="subject-dropdown-menu hidden" role="listbox" aria-label="Filtrar tareas por asignatura">
-              <div class="subject-dropdown-header" role="presentation">
-                <span>Filtrar Asignatura</span>
-                <span class="subject-dropdown-hint" id="subject-dropdown-total-hint">0 materias</span>
-              </div>
-              <div class="subject-dropdown-list" id="subject-dropdown-options" role="group" aria-label="Asignaturas disponibles">
-                <div class="subject-dropdown-item selected" role="option" aria-selected="true" data-subject="">
-                  <span class="subject-item-indicator" style="background:var(--tea-green)"></span>
-                  <div class="subject-item-info">
-                    <span class="subject-item-title">Todas las materias</span>
-                    <span class="subject-item-sub">Ver tareas de todas las asignaturas</span>
-                  </div>
-                  <span class="subject-item-count">0</span>
-                </div>
-              </div>
-            </div>
+            <unu-select id="select-subject-filter" aria-label="Filtrar tareas por asignatura"></unu-select>
           </div>
         </div>
 
@@ -577,33 +559,33 @@
           <div class="form-row">
             <div class="form-group flex-1">
               <label class="form-label" for="perfil-nombre">Nombre Completo *</label>
-              <input type="text" id="perfil-nombre" class="field" placeholder="Ej. Juan Carlos Pérez Gómez" autocomplete="name" enterkeyhint="next">
+              <input type="text" id="perfil-nombre" class="field" placeholder="Ej.: Juan Carlos Pérez Gómez" autocomplete="name" enterkeyhint="next">
             </div>
             <div class="form-group" style="width: 160px;">
               <label class="form-label" for="perfil-codigo">Código UNU</label>
-              <input type="text" id="perfil-codigo" class="field" placeholder="0002120456" maxlength="15" autocomplete="off" enterkeyhint="next">
+              <input type="text" id="perfil-codigo" class="field" placeholder="Ej.: 0002120456" maxlength="15" autocomplete="off" enterkeyhint="next">
             </div>
           </div>
 
           <div class="form-row" style="margin-top: 10px;">
             <div class="form-group flex-1">
               <label class="form-label" for="perfil-telefono">Teléfono / Celular</label>
-              <input type="tel" id="perfil-telefono" class="field" placeholder="961234567" autocomplete="tel" enterkeyhint="next">
+              <input type="tel" id="perfil-telefono" class="field" placeholder="Ej.: 961234567" autocomplete="tel" enterkeyhint="next">
             </div>
             <div class="form-group flex-1">
               <label class="form-label" for="perfil-correo">Correo Electrónico</label>
-              <input type="email" id="perfil-correo" class="field" placeholder="usuario@unu.edu.pe" autocomplete="email" enterkeyhint="next">
+              <input type="email" id="perfil-correo" class="field" placeholder="Ej.: usuario@unu.edu.pe" autocomplete="email" enterkeyhint="next">
             </div>
           </div>
 
           <div class="form-row" style="margin-top: 10px;">
             <div class="form-group flex-1">
               <label class="form-label" for="perfil-facultad">Facultad</label>
-              <input type="text" id="perfil-facultad" class="field" placeholder="Ej. Fac. de Ingeniería de Sistemas e Ing. Civil" autocomplete="organization" enterkeyhint="next">
+              <input type="text" id="perfil-facultad" class="field" placeholder="Ej.: Fac. de Ingeniería de Sistemas e Ing. Civil" autocomplete="organization" enterkeyhint="next">
             </div>
             <div class="form-group flex-1">
               <label class="form-label" for="perfil-escuela">Escuela Profesional</label>
-              <input type="text" id="perfil-escuela" class="field" placeholder="Ej. Ingeniería de Sistemas" autocomplete="organization-title" enterkeyhint="done">
+              <input type="text" id="perfil-escuela" class="field" placeholder="Ej.: Ingeniería de Sistemas" autocomplete="organization-title" enterkeyhint="done">
             </div>
           </div>
 
@@ -837,16 +819,16 @@
         <div class="form-row">
           <div class="form-group flex-1">
             <label class="form-label" for="sb-url">Supabase Project URL</label>
-            <input type="url" id="sb-url" class="field" placeholder="https://tuproyecto.supabase.co" autocomplete="off">
+            <input type="url" id="sb-url" class="field" placeholder="Ej.: https://tuproyecto.supabase.co" autocomplete="off">
           </div>
           <div class="form-group" style="width: 190px;">
             <label class="form-label" for="sb-space">Código de espacio</label>
-            <input type="text" id="sb-space" class="field" placeholder="mi-espacio" autocomplete="off">
+            <input type="text" id="sb-space" class="field" placeholder="Ej.: mi-espacio" autocomplete="off">
           </div>
         </div>
         <div class="form-group" style="margin-top: 10px;">
           <label class="form-label" for="sb-key">Supabase Anon Public Key</label>
-          <input type="text" id="sb-key" class="field" placeholder="eyJhbGciOi..." autocomplete="off">
+          <input type="text" id="sb-key" class="field" placeholder="Ej.: eyJhbGciOi…" autocomplete="off">
         </div>
         <label class="settings-toggle-item" style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-hairline);">
           <div>
@@ -863,7 +845,7 @@
             </div>
             <div class="form-group flex-1">
               <label class="form-label" for="sb-pass">Contraseña</label>
-              <input type="password" id="sb-pass" class="field" placeholder="La que pusiste en Supabase" autocomplete="current-password" required>
+              <input type="password" id="sb-pass" class="field" placeholder="Ej.: ••••••••" autocomplete="current-password" required>
             </div>
           </div>
           <button type="submit" class="btn-primary btn-sm" style="margin-top: 8px;">Iniciar sesión</button>
@@ -886,11 +868,23 @@
         </div>
       </div>
 
-      <!-- Mi Horario Oficial y Datos de Demostración -->
+      <!-- Datos de ejemplo (ficticios) -->
       <div class="section-header" style="margin-top: 28px;">
         <div>
-          <h2 class="section-title">Horario 2026-II y Datos Modelo</h2>
-          <p class="section-subtitle">Importa tu horario del VIII ciclo o carga un semestre de ejemplo</p>
+          <h2 class="section-title">Datos de ejemplo</h2>
+          <p class="section-subtitle">Son ficticios. Tu horario real se importa desde un .json o la nube.</p>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <div class="settings-card-header">
+          <div>
+            <h3>Diagnóstico</h3>
+            <p>Versión <span id="app-version"></span>. Copia los últimos errores para reportar un problema.</p>
+          </div>
+        </div>
+        <div class="settings-card-actions">
+          <button id="btn-copiar-diagnostico" class="btn-secondary" type="button" style="width:100%;">Copiar diagnóstico</button>
         </div>
       </div>
 
@@ -898,7 +892,7 @@
         <div class="settings-card-actions settings-demo-grid">
           <button id="btn-load-horario-2026-2" class="btn-primary">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-            <span>Cargar Mi Horario 2026-II (VIII)</span>
+            <span>Cargar horario de ejemplo</span>
           </button>
           <button id="btn-load-demo" class="btn-secondary">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
@@ -913,7 +907,7 @@
       <!-- Info Privacidad y App Móvil -->
       <div class="info-box" id="privacidad">
         <strong style="display:block;margin-bottom:6px;font-size:13px;color:var(--text-primary);">Tus datos seguros en tu teléfono</strong>
-        <p style="margin-bottom:8px;line-height:1.45;font-size:12.5px;">UNUmbral funciona directamente en tu celular sin necesidad de internet. Tus horarios, notas y tareas se guardan de forma privada en tu propio dispositivo y no se comparten con nadie.</p>
+        <p style="margin-bottom:8px;line-height:1.45;font-size:12.5px;">UNUmbral funciona directamente en tu celular sin necesidad de internet. Tus horarios, notas y tareas se guardan en tu dispositivo y solo salen de él si activas la sincronización con tu proyecto de Supabase o compartes un archivo o un QR.</p>
         <p style="margin-bottom:10px;line-height:1.45;font-size:12px;color:var(--text-secondary);">Para usarla como una aplicación, abre el menú de tu navegador y selecciona <em>"Añadir a pantalla de inicio"</em>.</p>
         <div class="db-status-line">
           <span class="db-indicator ok" id="db-indicator-dot"></span>
@@ -999,7 +993,7 @@
 
 <!-- MODAL DE INFORMACIÓN DE CLASE Y ASISTENCIA DE HOY (APPLE BOTTOM SHEET) -->
 <div id="modal-clase-info-backdrop" class="modal-backdrop hidden">
-  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="clase-info-title" style="max-height: 90vh; overflow-y: auto;">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="clase-info-title" style="max-height: 90vh;">
     <div class="modal-drag-handle" aria-hidden="true"></div>
     <div class="modal-header">
       <div style="min-width:0; flex:1;">
@@ -1084,7 +1078,7 @@
         </div>
         <div class="form-group" style="margin-top: 10px;">
           <label class="form-label" for="class-actividad-titulo">Nombre de la actividad / trabajo *</label>
-          <input type="text" id="class-actividad-titulo" class="field" placeholder="Ej. Prácticas pre Profesionales, Empleo oficina, Taller..." enterkeyhint="next">
+          <input type="text" id="class-actividad-titulo" class="field" placeholder="Ej.: Prácticas preprofesionales o taller" enterkeyhint="next">
         </div>
         <div class="form-group" style="margin-top: 10px;">
           <label class="form-label" for="class-actividad-categoria">Categoría</label>
@@ -1185,7 +1179,7 @@
 
       <div class="form-group">
         <label class="form-label" for="class-aula">Aula de esta sesión (solo si cambia)</label>
-        <input type="text" id="class-aula" class="field" placeholder="Dejar vacío para usar el aula del curso" enterkeyhint="done">
+        <input type="text" id="class-aula" class="field" placeholder="Ej.: Lab B" enterkeyhint="done">
       </div>
 
       <div id="class-form-error" class="form-error hidden"></div>
@@ -1216,7 +1210,7 @@
 
       <div class="form-group">
         <label class="form-label" for="ciclo-nombre">Nombre del Ciclo *</label>
-        <input type="text" id="ciclo-nombre" class="field" placeholder="Ej. 2026-I, 2026-II, Semestre 2026-A..." required enterkeyhint="next">
+        <input type="text" id="ciclo-nombre" class="field" placeholder="Ej.: 2026-II" required enterkeyhint="next">
         <span class="form-hint">Todas tus asignaturas, notas y horarios pertenecerán a este ciclo.</span>
       </div>
 
@@ -1260,17 +1254,17 @@
 
       <div class="form-group">
         <label class="form-label" for="curso-nombre">Nombre del Curso *</label>
-        <input type="text" id="curso-nombre" class="field" placeholder="Ej: Cálculo II, Sistemas Distribuidos, Física…" required enterkeyhint="next">
+        <input type="text" id="curso-nombre" class="field" placeholder="Ej.: Cálculo II" required enterkeyhint="next">
       </div>
 
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="curso-profesor">Profesor(a)</label>
-          <input type="text" id="curso-profesor" class="field" placeholder="Ej: Dr. Agurto" enterkeyhint="next">
+          <input type="text" id="curso-profesor" class="field" placeholder="Ej.: Mg. Pérez" enterkeyhint="next">
         </div>
         <div class="form-group">
           <label class="form-label" for="curso-aula">Aula / Laboratorio habitual</label>
-          <input type="text" id="curso-aula" class="field" placeholder="Ej: Aula 204, Lab B" enterkeyhint="next">
+          <input type="text" id="curso-aula" class="field" placeholder="Ej.: Aula 204 o Lab B" enterkeyhint="next">
         </div>
       </div>
 
@@ -1308,7 +1302,7 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="curso-notas">Comentarios o Enlaces (Opcional)</label>
-          <input type="text" id="curso-notas" class="field" placeholder="Sílabo, Drive, apuntes…" enterkeyhint="done">
+          <input type="text" id="curso-notas" class="field" placeholder="Ej.: Sílabo en Drive, apuntes" enterkeyhint="done">
         </div>
       </div>
 
@@ -1339,7 +1333,7 @@
         </div>
         <div class="form-group" style="width: 100px;">
           <label class="form-label" for="curso-grupo">Grupo</label>
-          <input type="text" id="curso-grupo" class="field" placeholder="Ej. A, B">
+          <input type="text" id="curso-grupo" class="field" placeholder="Ej.: A">
         </div>
       </div>
 
@@ -1382,13 +1376,15 @@
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="nota-parcial">Examen Parcial (0–20)</label>
-          <input type="number" id="nota-parcial" class="field grade-input" min="0" max="20" step="0.01" inputmode="decimal" placeholder="Sin calificar" enterkeyhint="next">
+          <input type="number" id="nota-parcial" class="field grade-input" min="0" max="20" step="0.01" inputmode="decimal" placeholder="Ej.: 15" enterkeyhint="next">
         </div>
         <div class="form-group">
           <label class="form-label" for="nota-final">Examen Final (0–20)</label>
-          <input type="number" id="nota-final" class="field grade-input" min="0" max="20" step="0.01" inputmode="decimal" placeholder="Sin calificar" enterkeyhint="done">
+          <input type="number" id="nota-final" class="field grade-input" min="0" max="20" step="0.01" inputmode="decimal" placeholder="Ej.: 15" enterkeyhint="done">
         </div>
       </div>
+
+      <p class="form-hint">Deja vacío lo que aún no tiene nota.</p>
 
       <!-- Prácticas, tareas y trabajos continuos -->
       <div class="practicas-section">
@@ -1436,7 +1432,7 @@
 
       <div class="form-group">
         <label class="form-label" for="task-titulo">Título de la Tarea o Entrega *</label>
-        <input type="text" id="task-titulo" class="field" placeholder="Ej: Resolver Guía 3, Proyecto Final, Parcial…" required enterkeyhint="next">
+        <input type="text" id="task-titulo" class="field" placeholder="Ej.: Resolver la guía 3" required enterkeyhint="next">
       </div>
 
       <div class="form-row">
@@ -1468,12 +1464,12 @@
 
       <div class="form-group">
         <label class="form-label" for="task-enlace">Enlace (URL / Drive / Aula Virtual)</label>
-        <input type="url" id="task-enlace" class="field" placeholder="https://drive.google.com/... o enlace de entrega" enterkeyhint="next">
+        <input type="url" id="task-enlace" class="field" placeholder="Ej.: https://drive.google.com/…" enterkeyhint="next">
       </div>
 
       <div class="form-group">
         <label class="form-label" for="task-descripcion">Instrucciones o Apuntes</label>
-        <textarea id="task-descripcion" class="field" rows="3" placeholder="Pautas de entrega, integrantes de equipo…" enterkeyhint="done"></textarea>
+        <textarea id="task-descripcion" class="field" rows="3" placeholder="Ej.: Informe en PDF, grupo de 3" enterkeyhint="done"></textarea>
       </div>
 
       <div class="form-group check-row">
@@ -1533,7 +1529,7 @@
 
 <!-- MODAL DE ASISTENCIA Y CONTROL DE FALTAS -->
 <div id="modal-asistencia-backdrop" class="modal-backdrop hidden">
-  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="asist-modal-title" style="max-height: 88vh; overflow-y: auto;">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="asist-modal-title" style="max-height: 88vh;">
     <div class="modal-header">
       <div>
         <h3 id="asist-modal-title">Control de Asistencia</h3>
@@ -1595,7 +1591,7 @@
       </button>
     </div>
 
-    <form id="form-excepcion" class="modal-body" onsubmit="return false;">
+    <form id="form-excepcion" class="modal-body" data-sin-envio>
       <div class="form-group">
         <label class="form-label" for="excepcion-tipo">Tipo de Excepción *</label>
         <unu-select id="excepcion-tipo" required>
@@ -1619,7 +1615,7 @@
 
       <div class="form-group">
         <label class="form-label" for="excepcion-motivo">Motivo o Descripción *</label>
-        <input type="text" id="excepcion-motivo" class="field" placeholder="Ej: Feriado Nacional, Docente en congreso, Huelga…" required enterkeyhint="done">
+        <input type="text" id="excepcion-motivo" class="field" placeholder="Ej.: Docente en congreso" required enterkeyhint="done">
       </div>
 
       <div class="modal-actions" style="margin-top: 14px; display:flex; justify-content:flex-end; gap:8px;">
@@ -1643,11 +1639,11 @@
       </button>
     </div>
 
-    <form id="form-evento" class="modal-body" onsubmit="return false;">
+    <form id="form-evento" class="modal-body" data-sin-envio>
       <input type="hidden" id="evento-id">
       <div class="form-group">
         <label class="form-label" for="evento-titulo">Título del Evento *</label>
-        <input type="text" id="evento-titulo" class="field" placeholder="Ej: Examen Parcial, Presentación Proyecto Final…" required enterkeyhint="next">
+        <input type="text" id="evento-titulo" class="field" placeholder="Ej.: Examen parcial de Cálculo II" required enterkeyhint="next">
       </div>
 
       <div class="form-row">
@@ -1674,18 +1670,18 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="evento-hora">Hora (opcional)</label>
-          <input type="time" id="evento-hora" class="field" enterkeyhint="next">
+          <unu-date id="evento-hora" solo-hora aria-label="Hora del evento"></unu-date>
         </div>
       </div>
 
       <div class="form-group">
         <label class="form-label" for="evento-aula">Aula o Lugar (opcional)</label>
-        <input type="text" id="evento-aula" class="field" placeholder="Ej: Pabellón B - Aula 204" enterkeyhint="done">
+        <input type="text" id="evento-aula" class="field" placeholder="Ej.: Pabellón B, aula 204" enterkeyhint="done">
       </div>
 
       <div class="form-group">
         <label class="form-label" for="evento-notas">Comentarios / Temas a evaluar</label>
-        <textarea id="evento-notas" class="field" rows="2" placeholder="Temas, capítulos o material necesario…"></textarea>
+        <textarea id="evento-notas" class="field" rows="2" placeholder="Ej.: Capítulos 1 al 4 y calculadora"></textarea>
       </div>
 
       <div class="modal-actions" style="margin-top: 14px; display:flex; justify-content:space-between;">
@@ -1701,7 +1697,7 @@
 
 <!-- MODAL DE SIMULADOR DE METAS ACADÉMICAS -->
 <div id="modal-simulador-backdrop" class="modal-backdrop hidden">
-  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="simulador-modal-title" style="max-height: 88vh; overflow-y: auto;">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="simulador-modal-title" style="max-height: 88vh;">
     <div class="modal-header">
       <div>
         <h3 id="simulador-modal-title">Simulador de Meta Académica</h3>
@@ -1740,7 +1736,7 @@
         </div>
       </div>
 
-      <div id="simulador-alerta-msg" style="padding:10px 12px; border-radius:var(--radius-sm); font-size:12px; margin-bottom:14px; background:rgba(35,120,70,0.12); color:#1b6338;">
+      <div id="simulador-alerta-msg" style="padding:10px 12px; border-radius:var(--radius-sm); font-size:12px; margin-bottom:14px; background:var(--status-success-bg); color:var(--status-success);">
         Necesitas promediar esta nota en todas tus evaluaciones faltantes para alcanzar la meta.
       </div>
 
@@ -1754,7 +1750,7 @@
 
 <!-- MODAL DE COMPARTIR HORARIO POR QR (FASE 7) -->
 <div id="modal-qr-schedule-backdrop" class="modal-backdrop hidden">
-  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-modal-title" style="max-height: 90vh; overflow-y: auto;">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-modal-title" style="max-height: 90vh;">
     <div class="modal-header">
       <div>
         <h3 id="qr-modal-title">Compartir Horario</h3>
@@ -1766,6 +1762,8 @@
     </div>
 
     <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+      <canvas id="qr-export-canvas" class="qr-canvas" role="img" aria-label="Código QR del horario"></canvas>
+
       <!-- Contenedor con la lista y desglose de lo que se va a compartir -->
       <div id="qr-display-container">
         <!-- Contenido generado dinámicamente -->
@@ -1779,7 +1777,7 @@
       </div>
 
       <p style="font-size:11.5px; color:var(--text-secondary); text-align:center; margin:2px 0;">
-        Este paquete incluye tu ciclo académico, cursos y horarios completos. No incluye notas, asistencias ni tareas personales.
+        Incluye ciclo, cursos (con sus comentarios) y horarios. No incluye calificaciones, asistencias ni tareas.
       </p>
 
       <div style="display:flex; gap:8px; width:100%; justify-content:center; padding-top:4px;">
@@ -1788,14 +1786,13 @@
           <span>Guardar imagen QR</span>
         </button>
       </div>
-      <canvas id="qr-export-canvas" class="hidden"></canvas>
     </div>
   </div>
 </div>
 
 <!-- MODAL DE ESCANEAR / IMPORTAR HORARIO POR QR (FASE 7) -->
 <div id="modal-qr-scanner-backdrop" class="modal-backdrop hidden">
-  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-scanner-title" style="max-height: 90vh; overflow-y: auto;">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="qr-scanner-title" style="max-height: 90vh;">
     <div class="modal-header">
       <div>
         <h3 id="qr-scanner-title">Escanear Horario por QR</h3>
@@ -1832,7 +1829,7 @@
           <summary style="font-size:12px; color:var(--text-secondary); cursor:pointer; padding:4px 0;">O pegar código de texto UNU1:</summary>
           <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
             <label for="textarea-qr-manual" class="sr-only" style="position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0);">Código de texto QR del horario</label>
-            <textarea id="textarea-qr-manual" aria-label="Código de texto QR del horario" class="field" rows="3" placeholder="Pega aquí el código que empieza con UNU1:"></textarea>
+            <textarea id="textarea-qr-manual" aria-label="Código de texto QR del horario" class="field" rows="3" placeholder="Ej.: UNU1:eNq…"></textarea>
             <button type="button" id="btn-procesar-qr-manual" class="btn-primary btn-sm">Procesar código</button>
           </div>
         </details>
@@ -1843,9 +1840,10 @@
 
 <!-- DIÁLOGO DE CONFIRMACIÓN -->
 <div id="modal-confirm-backdrop" class="modal-backdrop hidden">
-  <div class="confirm-box">
+  <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
     <h3 id="confirm-title" style="margin:0 0 8px 0;font-size:16px;">¿Confirmar acción?</h3>
     <p id="confirm-message" style="font-size:13px;color:var(--text-secondary);">Esta acción no se puede deshacer.</p>
+    <input type="text" id="confirm-input" class="field hidden" autocomplete="off" aria-labelledby="confirm-message">
     <div class="confirm-actions">
       <button id="btn-confirm-cancel" class="btn-secondary btn-sm">Cancelar</button>
       <button id="btn-confirm-ok" class="btn-danger btn-sm">Confirmar</button>
@@ -1866,7 +1864,7 @@
       </button>
     </div>
 
-    <form id="form-malla-curso" class="modal-body" onsubmit="return false;">
+    <form id="form-malla-curso" class="modal-body" data-sin-envio>
       <input type="hidden" id="malla-curso-codigo">
       <div class="form-group">
         <label class="form-label" for="malla-curso-estado">Estado *</label>
@@ -1910,7 +1908,7 @@
       </button>
     </div>
 
-    <form class="modal-body" onsubmit="return false;">
+    <form class="modal-body" data-sin-envio>
       <div class="form-group">
         <label class="form-label" for="malla-texto-area">Texto del informe *</label>
         <textarea id="malla-texto-area" class="field" rows="7" placeholder="Ej.: abre el PDF, selecciona todo (Ctrl+A), copia (Ctrl+C) y pega aquí." autocomplete="off"></textarea>
@@ -1925,7 +1923,7 @@
 </div>
 
 <!-- NOTIFICACIÓN TIPO DYNAMIC ISLAND -->
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
 <!-- LIBRERÍAS LOCALES OFFLINE -->
 <script src="lib/dexie.min.js"></script>
@@ -1941,17 +1939,9 @@
 <script defer src="lib/rendimiento.js"></script>
 <script defer src="lib/huecos.js"></script>
 <script defer src="lib/qrcode.min.js"></script>
-<script defer src="lib/jsqr.min.js"></script>
 <script defer src="lib/pako.min.js"></script>
 <script defer src="lib/qr.js"></script>
 <script defer src="lib/deeplink.js"></script>
-<script defer src="lib/services/tareasService.js"></script>
-<script defer src="lib/services/cursosService.js"></script>
-<script defer src="lib/services/asistenciaService.js"></script>
-<script defer src="lib/views/hoyView.js"></script>
-<script defer src="lib/views/horarioView.js"></script>
-<script defer src="lib/views/cursosView.js"></script>
-<script defer src="lib/views/tareasView.js"></script>
 <script defer src="lib/mallaCurricular2024.js"></script>
 <script defer src="lib/mallaParser.js"></script>
 <script defer src="lib/customControls.js"></script>
@@ -1967,17 +1957,17 @@
 <div id="modal-privacidad-backdrop" class="modal-backdrop hidden">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-privacidad-title">
     <div class="modal-header">
-      <h2 id="modal-privacidad-title">Privacidad y Almacenamiento 100% Local</h2>
+      <h2 id="modal-privacidad-title">Privacidad y almacenamiento</h2>
       <button class="icon-btn modal-close-btn" id="modal-privacidad-close" aria-label="Cerrar">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </button>
     </div>
     <div class="modal-body" style="font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); max-height: 70vh; overflow-y: auto;">
-      <p style="margin-bottom: 12px;"><strong>1. Todo se queda en tu teléfono:</strong><br>
-      UNUmbral no usa servidores en la nube ni internet para guardar tu información. Tus materias, horarios, asistencias, notas, tareas y datos de perfil se guardan exclusivamente en la memoria de tu propio dispositivo. Nadie más tiene acceso a ellos.</p>
+      <p style="margin-bottom: 12px;"><strong>1. Tus datos se guardan en tu dispositivo:</strong><br>
+      Materias, horarios, asistencias, notas, tareas y perfil se guardan aquí. Solo salen si activas la sincronización con tu propio proyecto de Supabase o compartes un archivo o un QR.</p>
 
-      <p style="margin-bottom: 12px;"><strong>2. Cero espionaje y sin cuentas:</strong><br>
-      No necesitas crearte una cuenta, no te pedimos contraseñas y no te mostramos publicidad. La app no rastrea lo que haces ni vende tu información.</p>
+      <p style="margin-bottom: 12px;"><strong>2. Sin publicidad ni rastreo:</strong><br>
+      La app no pide cuenta para funcionar, no muestra publicidad y no vende tu información. La sincronización es opcional y usa el usuario de tu proyecto.</p>
 
       <p style="margin-bottom: 12px;"><strong>3. Cero uso de cámara y sin permisos extraños:</strong><br>
       Para importar el horario de un amigo o compañero, solo seleccionas una captura o foto del código QR desde tus archivos o galería. La app no necesita ni solicita acceso a la cámara de tu celular.</p>
@@ -1986,10 +1976,10 @@
       Los avisos de tus clases y tareas los programa directamente el reloj interno de tu celular o navegador. Funcionan perfectamente aunque estés sin conexión o en modo avión.</p>
 
       <p style="margin-bottom: 12px;"><strong>5. Compartir con total tranquilidad:</strong><br>
-      Cuando compartes tu horario por código QR o imagen, únicamente se envían las materias, salones y horarios. Tus notas de exámenes, inasistencias acumuladas y tareas personales nunca se comparten.</p>
+      Cuando compartes tu horario por código QR o imagen se envían las materias (con sus comentarios), salones y horarios. Tus notas de exámenes, inasistencias acumuladas y tareas personales nunca se comparten.</p>
 
       <p style="margin-bottom: 6px;"><strong>6. Tú tienes el control total:</strong><br>
-      Puedes descargar una copia de seguridad de toda tu información en tu teléfono en cualquier momento y, si deseas empezar de cero, puedes borrar todos tus datos con un solo clic desde Ajustes.</p>
+      Puedes descargar una copia de seguridad de toda tu información en tu teléfono en cualquier momento y, si deseas empezar de cero, puedes borrar todos tus datos desde Ajustes. Con la sincronización activa, el borrado también se aplica a la nube.</p>
     </div>
     <div class="modal-footer" style="margin-top: 16px;">
       <button type="button" class="btn-primary" id="btn-privacidad-entendido">Entendido</button>
@@ -1999,7 +1989,7 @@
 
 <!-- DIÁLOGO MODAL: REPORTE & FEEDBACK DE FIN DE CICLO -->
 <div id="modal-reporte-ciclo-backdrop" class="modal-backdrop hidden">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-reporte-title" style="max-width: 680px; max-height: 90vh; overflow-y: auto;">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-reporte-title" style="max-width: 680px; max-height: 90vh;">
     <div class="modal-header">
       <div>
         <h2 id="modal-reporte-title">Récord Académico y Reporte de Fin de Ciclo</h2>
