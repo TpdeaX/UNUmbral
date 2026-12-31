@@ -2,11 +2,11 @@
 
 > Aplicación web progresiva (PWA) instalable y cliente nativo Android con arquitectura Local-First. Diseñada para la gestión integral de ciclos universitarios de 17 semanas, horarios semanales en formato 12 horas (AM/PM), calificaciones en escala vigesimal (0 a 20) con umbral aprobatorio de 10.5, control de inasistencias por sesión con alertas preventivas (10%, 20% y 30%), detección de ventanas libres entre clases y transferencia de horarios mediante códigos QR comprimidos con Zlib Deflate sin servidores ni conexión a internet.
 
-[![Estado: Activo](https://img.shields.io/badge/Estado-Activo-294635?style=flat-square)](https://github.com/TeVerde29/UNUmbral)
-[![PWA: Offline-First](https://img.shields.io/badge/PWA-Offline--First-AFC49A?style=flat-square&logo=pwa&logoColor=111A13)](https://teverde29.github.io/UNUmbral/)
+[![Estado: Activo](https://img.shields.io/badge/Estado-Activo-294635?style=flat-square)](https://github.com/TpdeaX/UNUmbral)
+[![PWA: Offline-First](https://img.shields.io/badge/PWA-Offline--First-AFC49A?style=flat-square&logo=pwa&logoColor=111A13)](https://tpdeax.github.io/UNUmbral/)
 [![Dexie.js: 4.4.4](https://img.shields.io/badge/Dexie.js-v4.4.4-4F7256?style=flat-square)](https://dexie.org/)
 [![Capacitor: 8.5.3](https://img.shields.io/badge/Capacitor-8.5.3-2D5A3C?style=flat-square)](https://capacitorjs.com/)
-[![Pruebas: 68 pass](https://img.shields.io/badge/Pruebas-68%20pass-829B78?style=flat-square)](tests/)
+[![Pruebas](https://img.shields.io/badge/Pruebas-node%3Atest-829B78?style=flat-square)](tests/)
 [![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-829B78?style=flat-square)](LICENSE)
 
 ---
@@ -110,7 +110,7 @@ Bajo una arquitectura **Local-First**, la aplicación almacena toda la informaci
 - Exportación del horario académico completo serializado en formato JSON minificado versión 3 con compresión binaria Zlib Deflate y codificación Base64 URL-safe (prefijo `UNU1:Z:`).
 - **Protección de privacidad:** la exportación excluye estrictamente notas, registros de asistencia, faltas acumuladas y tareas personales.
 - Soporte para códigos QR multipartes cuando el volumen de clases supera el límite de densidad física.
-- Lector QR integrado con soporte para cámara en vivo o carga de capturas desde la galería.
+- Lector QR integrado que lee capturas o fotos desde la galería (sin usar la cámara).
 
 ### 9. Entorno de Demostración y Respaldo
 - Botón **"Cargar Semestre Modelo"** para poblar el sistema con una carga universitaria completa (6 asignaturas, notas, actividades, tareas y faltas de ejemplo).
@@ -162,12 +162,12 @@ flowchart TD
 | **Persistencia Local** | Dexie.js | 4.4.4 | Capa estructurada sobre IndexedDB con versionado, transacciones e índices. |
 | **Compresión Binaria** | Pako (Zlib Deflate/Inflate) | 3.0.3 | Compresión en memoria para códigos QR de alta densidad. |
 | **Generación Óptica QR** | qrcode-generator | 2.0.4 | Renderizado gráfico vectorial de códigos QR en Canvas. |
-| **Reconocimiento QR** | jsQR | 1.4.0 | Procesamiento de patrones QR desde cámara o imágenes de galería. |
+| **Reconocimiento QR** | jsQR | 1.4.0 | Procesamiento de patrones QR desde imágenes de galería. |
 | **Contenedor Móvil** | Capacitor Android | 8.5.3 | Puente nativo para compilación de APK y servicios del sistema operativo. |
 | **Notificaciones Locales** | `@capacitor/local-notifications` | 8.3.1 | Alarmas de clases y entregas en el planificador del dispositivo Android. |
 | **Diseño y Estilos** | CSS3 Nativo (Design Ricra) | Estándar | Tokens de diseño Tea Green, efecto acrílico (`backdrop-filter`) y modos claro/oscuro. |
 | **Caché Offline** | Service Worker API | Cache API v5 | Descarga de recursos y operatividad autónoma sin internet. |
-| **Pruebas Unitarias** | Node.js Test Runner | Nativo (`node:test`) | Suite automatizada de 68 pruebas unitarias sin dependencias externas. |
+| **Pruebas Unitarias** | Node.js Test Runner | Nativo (`node:test`) | Suite automatizada de pruebas unitarias sin dependencias externas. |
 | **Testing E2E y Capturas** | Playwright | 1.64.1 | Automatización de navegador para pruebas de navegación y capturas móviles. |
 
 ---
@@ -312,7 +312,7 @@ La cadena serializada utiliza el prefijo `UNU1:Z:` seguido por los bytes comprim
 
 ### 1. Clonar el Repositorio
 ```bash
-git clone https://github.com/TeVerde29/UNUmbral.git
+git clone https://github.com/TpdeaX/UNUmbral.git
 cd UNUmbral
 ```
 
@@ -331,9 +331,9 @@ Puedes utilizar cualquier servidor estático:
 ```bash
 npx serve .
 ```
-O usando Python:
+O con el servidor incluido (puerto 5177):
 ```bash
-python -m http.server 8080
+npm run dev
 ```
 
 Abre en tu navegador la dirección:
@@ -368,7 +368,7 @@ sequenceDiagram
 3. **Organizar el Horario:** En la pestaña **Horario**, agrega las clases indicando hora de inicio, hora de fin (formato 12 horas AM/PM) y días de dictado con los selectores rápidos.
 4. **Seguimiento Diario:** En la pestaña **Hoy**, visualiza la sesión en curso o la próxima clase con cuenta regresiva. Pulsa sobre cualquier tarjeta para registrar asistencia (*Asistí*, *Falté* o *Justificada*).
 5. **Control de Evaluaciones:** En la pestaña **Cursos**, registra las calificaciones parciales de cada materia para verificar si se supera el umbral de 10.5 o abre el **Simulador** para conocer la nota necesaria en el examen final.
-6. **Compartir Horario:** Desde el menú de Horario o Ajustes, pulsa **Compartir Horario** para generar el código QR comprimido y permitir que otro estudiante lo escanee con su cámara o desde una foto.
+6. **Compartir Horario:** Desde el menú de Horario o Ajustes, pulsa **Compartir Horario** para generar el código QR comprimido y permitir que otro estudiante lo importe desde una captura o foto.
 
 ---
 
@@ -376,7 +376,7 @@ sequenceDiagram
 
 | Comando | Descripción |
 |---|---|
-| `npm test` | Ejecuta la suite de 68 pruebas unitarias con el runner nativo de Node.js (`node:test`). |
+| `npm test` | Ejecuta la suite de pruebas unitarias con el runner nativo de Node.js (`node:test`). |
 | `npm run build:web` | Empaqueta y copia los archivos de producción hacia el directorio `www/`. |
 | `npm run sync` | Ejecuta `build:web` y sincroniza los recursos web con el proyecto nativo `android/` mediante Capacitor. |
 | `npm run test:e2e` | Ejecuta las pruebas de integración extremo a extremo con Playwright. |
@@ -408,7 +408,7 @@ Para compilar el archivo APK instalable en dispositivos Android:
 
 ## Pruebas Automatizadas
 
-El proyecto cuenta con una cobertura de **68 pruebas unitarias verificadas**:
+El proyecto cuenta con una cobertura de **pruebas unitarias**:
 
 ```bash
 node --test tests/*.test.js

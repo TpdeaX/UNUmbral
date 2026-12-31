@@ -1,24 +1,39 @@
 {
+  "id": "/UNUmbral/",
   "name": "UNUmbral · Horario y Notas",
   "short_name": "UNUmbral",
   "description": "Horario universitario, calculadora de notas vigesimal (0 a 20) y organizador de tareas académicas 100% offline.",
+  "lang": "es",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#F4F6EE",
-  "theme_color": "#F4F6EE",
-  "orientation": "portrait-primary",
+  "background_color": "#FAFBF8",
+  "theme_color": "#FAFBF8",
+  "orientation": "any",
   "icons": [
     {
       "src": "icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

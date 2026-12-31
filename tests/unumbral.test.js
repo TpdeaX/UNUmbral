@@ -33,6 +33,7 @@ function loadAppContext() {
   };
 
   vm.createContext(sandbox);
+  for (const lib of ["prioridad.js", "rendimiento.js"]) vm.runInContext(fs.readFileSync(path.join(root, "lib", lib), "utf8"), sandbox);
   vm.runInContext(code, sandbox);
   return { sandbox, code, html };
 }
@@ -118,7 +119,7 @@ test("sanitizarCursoImportado clamps out-of-range grades and sanitizes colors", 
 test("index.html defaults to light theme and correct theme-color", () => {
   const { html } = loadAppContext();
   assert.match(html, /<html\s+lang="es"\s+data-theme="light">/);
-  assert.match(html, /<meta\s+name="theme-color"\s+content="#F4F6EE">/);
+  assert.match(html, /<meta\s+name="theme-color"\s+content="#FAFBF8">/);
 });
 
 test("calcularLimitesTimeline adapts bounds to real class hours", () => {

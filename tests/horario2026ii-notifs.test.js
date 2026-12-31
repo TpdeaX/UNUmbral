@@ -4,11 +4,14 @@ const { construirHorario2026II } = require("../lib/miHorario2026II.js");
 const { generarICS } = require("../lib/icsExport.js");
 const { planificarNotificaciones, formatearResumenProximaAlerta } = require("../lib/planificador.js");
 
-test("construirHorario2026II genera los 6 cursos y 9 sesiones del VIII ciclo", () => {
+test("construirHorario2026II genera el ejemplo ficticio: 6 cursos, 8 sesiones y 15 créditos", () => {
   const { ciclo, cursos, clases } = construirHorario2026II();
-  assert.equal(ciclo.nombre, "Ciclo 2026-II (VIII)");
+  assert.equal(ciclo.nombre, "Ciclo 2026-II (ejemplo)");
+  assert.equal(cursos.reduce((s, c) => s + c.creditos, 0), 15);
+  assert.ok(cursos.every(c => c.profesor === "Docente de ejemplo" && /importa tu horario real/i.test(c.notas)));
+  assert.ok(clases.every(c => c.aula === "" || /de ejemplo/.test(c.aula)));
   assert.equal(cursos.length, 6);
-  assert.equal(clases.length, 9);
+  assert.equal(clases.length, 8);
 
   const nombres = new Set(cursos.map(c => c.nombre));
   assert.ok(nombres.has("Taller de Desarrollo"));
@@ -16,17 +19,8 @@ test("construirHorario2026II genera los 6 cursos y 9 sesiones del VIII ciclo", (
   assert.ok(nombres.has("Desarrollo de Soluciones en Software Libre"));
   assert.ok(nombres.has("Sistemas Distribuidos"));
   assert.ok(nombres.has("Derecho Informático"));
-  assert.ok(nombres.has("Prácticas Pre Profesionales II"));
-
-  const practicas = cursos.find(c => c.nombre === "Prácticas Pre Profesionales II");
-  const sesionPracticas = clases.find(cl => cl.curso_id === practicas.id);
-  assert.equal(sesionPracticas.dia_semana, "SABADO");
-  assert.equal(sesionPracticas.hora_inicio, "09:00");
-  assert.equal(sesionPracticas.hora_fin, "12:20");
-
-  const swLibre = cursos.find(c => c.nombre === "Desarrollo de Soluciones en Software Libre");
-  assert.equal(swLibre.profesor, "Mg. Richard Piero Bardales Linares");
-  assert.equal(swLibre.grupo_seccion, "GA");
+  assert.ok(nombres.has("Práctica Pre Profesional II"));
+  assert.ok(clases.every(cl => cursos.some(c => c.id === cl.curso_id)));
 });
 
 test("generarICS genera archivo iCalendar válido con RRULE y VALARM", () => {

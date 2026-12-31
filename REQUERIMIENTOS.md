@@ -63,7 +63,7 @@ El sistema cubre la gestión integral del ciclo universitario regular (17 semana
 - **RF-29: Exportación de Horario vía QR Comprimido:** El sistema debe serializar la estructura del horario (materias, colores, créditos, aulas y sesiones semanales) en un formato JSON minificado versión 3, comprimido con algoritmo Zlib Deflate y codificado en Base64 URL-safe (prefijo `UNU1:Z:`).
 - **RF-30: Protección de Datos Personales en QR:** La exportación QR debe excluir estrictamente notas, calificaciones parciales, registros de faltas, tareas privadas y apuntes personales.
 - **RF-31: Códigos QR Multipartes para Horarios Extensos:** Si el tamaño del horario comprimido excede los 4000 caracteres, el sistema debe fragmentar automáticamente la carga en códigos QR sucesivos (`UNU1:1/2:Z:...`).
-- **RF-32: Escaneo y Reconstrucción Óptica:** El sistema debe permitir importar un horario escaneando códigos QR con la cámara del dispositivo o seleccionando una imagen/captura de pantalla desde la galería.
+- **RF-32: Escaneo y Reconstrucción Óptica:** El sistema debe permitir importar un horario leyendo el código QR de una imagen o captura de pantalla de la galería (sin usar la cámara).
 
 ### Módulo J: Datos de Demostración y Configuración
 - **RF-33: Carga de Semestre Modelo:** El sistema debe incluir un botón de un solo toque para poblar la base de datos con un ciclo universitario realista con 5 asignaturas de ingeniería, notas parciales, tareas y horarios representativos.
@@ -93,7 +93,7 @@ El sistema cubre la gestión integral del ciclo universitario regular (17 semana
 
 ### Rendimiento y Calidad
 - **RNF-12: Rendimiento y Latencia Ultrabaja:** El tiempo de carga inicial en frío debe ser inferior a 1.0 segundo y las transiciones entre pestañas deben resolverse en menos de 50 milisegundos sin bloqueos del hilo principal.
-- **RNF-13: Verificación Automatizada Integral:** El código base debe validar continuamente su estabilidad mediante una suite de pruebas unitarias automatizadas (mínimo 68 pruebas en `node:test`) que cubran lógica de negocio, cálculos de notas, asistencia y proyecciones.
+- **RNF-13: Verificación Automatizada Integral:** El código base debe validar continuamente su estabilidad mediante una suite de pruebas unitarias automatizadas (en `node:test`) que cubran lógica de negocio, cálculos de notas, asistencia y proyecciones.
 - **RNF-14: Accesibilidad Web (WCAG 2.1 AA/AAA):** Todos los elementos interactivos deben incluir atributos `aria-label`, roles semánticos y cumplir con un ratio de contraste mínimo de 4.5:1 para texto normal y 3:1 para controles gráficos.
 
 ---

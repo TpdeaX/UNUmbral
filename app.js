@@ -56,6 +56,60 @@ const ICONS = {
 /* SISTEMA DE CALIFICACIÓN UNIVERSITARIO (ESCALA VIGESIMAL 0–20)
    Promedio final = (Examen parcial + Examen final + Promedio de prácticas) / 3
    Promedio de prácticas = suma de prácticas calificadas / cantidad calificada */
+// Diagnóstico: versión y últimos 50 errores, solo en este equipo.
+const APP_VERSION = "1.0.0";
+const CLAVE_ERRORES = "unumbral_errores";
+
+function leerErrores() {
+  try {
+    const lista = JSON.parse(localStorage.getItem(CLAVE_ERRORES) || "[]");
+    return Array.isArray(lista) ? lista : [];
+  } catch {
+    return [];
+  }
+}
+
+function registrarError(error) {
+  try {
+    const texto = String((error && (error.stack || error.message)) || error).slice(0, 500);
+    localStorage.setItem(CLAVE_ERRORES, JSON.stringify([...leerErrores(), `${new Date().toISOString()} ${texto}`].slice(-50)));
+  } catch {
+    // Sin almacenamiento no hay registro.
+  }
+}
+
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("error", (e) => registrarError(e.error || e.message));
+  window.addEventListener("unhandledrejection", (e) => registrarError(e.reason));
+  const consolaError = console.error.bind(console);
+  console.error = (...args) => {
+    registrarError(args.map((a) => (a && a.stack) || String(a)).join(" "));
+    consolaError(...args);
+  };
+}
+
+async function copiarDiagnostico() {
+  let copias = [];
+  try {
+    copias = (await caches.keys()).filter((k) => k.startsWith("unumbral-"));
+  } catch {
+    // Sin Cache API (app nativa o http) basta la versión.
+  }
+  const errores = leerErrores();
+  const texto = [
+    `UNUmbral ${APP_VERSION} ${copias.join(" ")}`.trim(),
+    navigator.userAgent,
+    `Errores (${errores.length}):`,
+    ...errores
+  ].join("\n");
+  try {
+    await navigator.clipboard.writeText(texto);
+    showToast("Diagnóstico copiado");
+  } catch {
+    showToast("No se pudo copiar el diagnóstico", true);
+  }
+}
+
 const NOTA_MAX = 20;
 const NOTA_APROBATORIA = 10.5;
 const NOTA_UMBRAL_RIESGO = 14; // si necesitas más de esto en lo que falta, el curso está en riesgo
@@ -147,6 +201,8 @@ function sanitizarCursoImportado(c) {
   const creditos = typeof c.creditos === "number" && c.creditos > 0 ? Math.min(10, Math.max(1, Math.round(c.creditos))) : 3;
   return {
     id: String(c.id || uuid()),
+    ...(c.ciclo_id ? { ciclo_id: String(c.ciclo_id) } : {}),
+    ...(c.updatedAt ? { updatedAt: Number(c.updatedAt) || 0 } : {}),
     ciclo_curso: String(c.ciclo_curso || "").trim(),
     tipo_condicion: c.tipo_condicion === "electivo" ? "electivo" : "obligatorio",
     codigo_asignatura: String(c.codigo_asignatura || "").trim(),
@@ -421,6 +477,12 @@ function convertirFormatoPlano(clasesPlanas, tareasPlanas, cursosExistentes, cur
     const hFin = to24Hour(c.hora_fin);
     let curso = null;
 
+    // Las actividades no tienen curso: se conservan tal cual (antes se perdían al restaurar).
+    if (c.tipo === "actividad") {
+      clases.push({ ...c, id: c.id || uuid(), curso_id: "", ciclo_id: cicloId || c.ciclo_id || null, hora_inicio: hInicio, hora_fin: hFin });
+      return;
+    }
+
     // 1. Resolver por ID original asignado en el QR o archivo importado (ej: "0", "1", UUID)
     if (c.curso_id !== undefined && c.curso_id !== null && c.curso_id !== "") {
       const cidStr = String(c.curso_id);
@@ -453,7 +515,8 @@ function convertirFormatoPlano(clasesPlanas, tareasPlanas, cursosExistentes, cur
     // 4. Si no se resolvió, crear solo si el nombre NO es un índice numérico huérfano (evita cursos "0", "1", etc.)
     if (!curso) {
       const nombreTexto = String(c.materia || c.curso_id || "").trim();
-      if (nombreTexto && !/^\d+$/.test(nombreTexto)) {
+      // Un id suelto (número o UUID) no es un nombre: sería un curso fantasma.
+      if (nombreTexto && !/^(\d+|id-[\w-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(nombreTexto)) {
         curso = obtenerCurso(nombreTexto, { profesor: c.profesor, aula: c.aula, color: c.color, notas: c.notas });
       }
     }
@@ -461,9 +524,10 @@ function convertirFormatoPlano(clasesPlanas, tareasPlanas, cursosExistentes, cur
     if (!curso) return;
 
     clases.push({
+      ...(c.updatedAt ? { updatedAt: c.updatedAt } : {}),
       id: c.id || uuid(),
       curso_id: curso.id,
-      ciclo_id: cicloId || (curso && curso.ciclo_id) || null,
+      ciclo_id: cicloId || c.ciclo_id || curso.ciclo_id || null,
       tipo: c.tipo || "curso",
       dia_semana: c.dia_semana,
       hora_inicio: hInicio,
@@ -482,7 +546,7 @@ function convertirFormatoPlano(clasesPlanas, tareasPlanas, cursosExistentes, cur
     return { ...resto, curso_id: curso ? curso.id : "" };
   });
 
-  return { cursosNuevos, clases, tareas };
+  return { cursosNuevos, clases, tareas, porId: idOriginalACurso };
 }
 
 async function cargarCursos() {
@@ -529,14 +593,47 @@ function enriquecerClase(clase, cursosMap) {
   };
 }
 
+/**
+ * Ciclo que se está viendo (por defecto el activo). Lo que no tiene ciclo (datos antiguos) o apunta a uno
+ * que ya no existe se muestra siempre; lo de ciclos archivados solo al consultarlos.
+ */
+async function contextoCiclo(cicloId) {
+  const ciclos = await db.ciclos.toArray();
+  let ciclo = cicloId ? ciclos.find((c) => c.id === cicloId) : null;
+  if (!ciclo) {
+    ciclo = await obtenerCicloActivo();
+    if (ciclo?.estado === "archivado") ciclo = null;
+  }
+  const conocidos = new Set(ciclos.map((c) => c.id));
+  const incluye = (r) => !r.ciclo_id || !conocidos.has(r.ciclo_id) || r.ciclo_id === ciclo?.id;
+  return { ciclos, ciclo, incluye };
+}
+
+async function obtenerDatosCiclo(cicloId) {
+  const [ctx, { list, map }, todas] = await Promise.all([contextoCiclo(cicloId), cargarCursos(), db.clases.toArray()]);
+  const clases = todas.filter(ctx.incluye);
+  // Un curso que se repite en este ciclo cuenta aunque se haya creado en uno anterior.
+  const conClase = new Set(clases.map((c) => c.curso_id));
+  const cursos = list.filter((c) => ctx.incluye(c) || conClase.has(c.id));
+  return { ...ctx, cursos, clases, cursosMap: map, todosLosCursos: list };
+}
+
+/** Cursos para elegir en un formulario: los del ciclo activo, más el ya elegido aunque sea de otro. */
+async function cursosElegibles(actualId) {
+  const { cursos, cursosMap, todosLosCursos } = await obtenerDatosCiclo();
+  const lista = cursos.length ? cursos.slice() : todosLosCursos.slice();
+  if (actualId && cursosMap[actualId] && !lista.some((c) => c.id === actualId)) lista.push(cursosMap[actualId]);
+  return lista;
+}
+
 async function obtenerClasesEnriquecidas() {
-  const [clases, { map }] = await Promise.all([db.clases.toArray(), cargarCursos()]);
-  return clases.map(c => enriquecerClase(c, map));
+  const { clases, cursosMap } = await obtenerDatosCiclo();
+  return clases.map(c => enriquecerClase(c, cursosMap));
 }
 
 function enriquecerTarea(tarea, cursosMap) {
   const curso = tarea.curso_id ? cursosMap[tarea.curso_id] : null;
-  return { ...tarea, materia: curso ? curso.nombre : "General" };
+  return { ...tarea, materia: curso ? curso.nombre : "General", color: curso ? curso.color : "" };
 }
 
 async function obtenerTareasEnriquecidas() {
@@ -576,44 +673,22 @@ function unirComponentes(claves) {
  * - requerido: nota promedio necesaria en los componentes faltantes para llegar a 10.5
  */
 function calcularRendimiento(evaluacion) {
+  // Un solo motor de notas: lib/rendimiento.js. Aquí solo se adapta la forma que usa la interfaz.
   const ev = evaluacion || {};
-  const parcial = toNota(ev.parcial);
-  const final = toNota(ev.final);
+  const r = calcularRendimientoDetallado(ev);
   const practicas = Array.isArray(ev.practicas) ? ev.practicas : [];
-  const calificadas = practicas.map(p => toNota(p.nota)).filter(n => n !== null);
-  const pp = calificadas.length ? calificadas.reduce((a, b) => a + b, 0) / calificadas.length : null;
-  const ppProvisional = calificadas.length > 0 && calificadas.length < practicas.length;
-
-  const componentes = { parcial, final, pp };
-  const faltantesClaves = Object.keys(componentes).filter(k => componentes[k] === null);
-  const conocidos = Object.values(componentes).filter(n => n !== null);
-  const sumaConocida = conocidos.reduce((a, b) => a + b, 0);
-  const faltantes = faltantesClaves.length;
-  const acumulado = sumaConocida / 3;
-  const promedio = faltantes === 0 ? acumulado : null;
-
-  let estado;
-  let requerido = null;
-
-  if (conocidos.length === 0) {
-    estado = "sin-notas";
-  } else if (faltantes === 0) {
-    estado = promedio >= NOTA_APROBATORIA - NOTA_EPS ? "aprobado" : "desaprobado";
-  } else {
-    requerido = (NOTA_APROBATORIA * 3 - sumaConocida) / faltantes;
-    if (requerido <= NOTA_EPS) estado = "asegurado";
-    else if (requerido > NOTA_MAX + NOTA_EPS) estado = "sin-opcion";
-    else if (requerido > NOTA_UMBRAL_RIESGO) estado = "en-riesgo";
-    else estado = "en-curso";
-  }
+  const calificadas = practicas.filter(p => toNota(p?.nota) !== null).length;
+  const faltantesClaves = ["parcial", "final", "pp"].filter(k => r[k] === null);
 
   return {
-    parcial, final, pp, ppProvisional,
-    practicasCalificadas: calificadas.length,
+    parcial: r.parcial, final: r.final, pp: r.pp,
+    ppProvisional: calificadas > 0 && calificadas < practicas.length,
+    practicasCalificadas: calificadas,
     practicasTotal: practicas.length,
-    promedio, acumulado, faltantes, faltantesClaves,
-    requerido: requerido === null ? null : ceil2(Math.max(0, requerido)),
-    estado
+    promedio: r.promedio, acumulado: r.acumulado,
+    faltantes: faltantesClaves.length, faltantesClaves,
+    requerido: r.completo || r.sinNotas ? null : r.requeridoPorComponente,
+    estado: r.estado
   };
 }
 
@@ -657,7 +732,8 @@ const state = {
   matrixCompact: localStorage.getItem("umbral-matrix-compact") !== "false",
   theme: (typeof UNUmbralEcosistema !== "undefined" ? UNUmbralEcosistema.readStoredEcoTheme() : (localStorage.getItem("umbral-theme") || localStorage.getItem("uniflow-theme") || "light")),
   // Si el modal de curso se abrió desde el formulario de clase, al guardar se vuelve a él
-  cursoModalOrigin: null // null | "clase" | { abrirClase: true, dia: "LUNES" }
+  cursoModalOrigin: null, // null | "clase" | { abrirClase: true, dia: "LUNES" }
+  cicloVista: null // ciclo que se consulta en Cursos (null = el activo)
 };
 
 /* =====================================================================
@@ -741,6 +817,12 @@ function pad2(n) { return String(n).padStart(2, "0"); }
  * Convierte un objeto Date a string YYYY-MM-DD en hora local de manera 100% segura,
  * con fallback integrado para evitar dependencias frágiles de orden de carga de scripts.
  */
+// "2026-08-10" → "10/08/2026" (lo que se muestra; por dentro se sigue guardando en ISO)
+function fechaDMY(iso) {
+  const [a, m, d] = String(iso || "").slice(0, 10).split("-");
+  return d ? `${d}/${m}/${a}` : String(iso || "");
+}
+
 function formatFechaISO(d = new Date()) {
   if (typeof fechaAString === "function") return fechaAString(d);
   if (typeof window !== "undefined" && typeof window.fechaAString === "function") return window.fechaAString(d);
@@ -774,18 +856,6 @@ function verificarEsDiaFeriado(fechaStr, excepciones = []) {
 function agruparTareasSemana(pool = [], refDate = new Date()) {
   if (typeof agruparSemana === "function") return agruparSemana(pool, refDate);
   if (typeof window !== "undefined" && typeof window.agruparSemana === "function") return window.agruparSemana(pool, refDate);
-  if (typeof Views !== "undefined" && Views.Tareas && typeof Views.Tareas.clasificarPorPlazo === "function") {
-    const c = Views.Tareas.clasificarPorPlazo(pool);
-    return {
-      vencidas: [],
-      hoy: c.hoy || [],
-      manana: [],
-      resto: c.semana || [],
-      masAdelante: c.adelante || [],
-      sinFecha: c.sinFecha || [],
-      totalPendientes: pool.length
-    };
-  }
   return {
     vencidas: [],
     hoy: [],
@@ -895,7 +965,7 @@ function etiquetaFechaCabecera() {
 
 function formatRelativeDue(isoDateStr, refDate = new Date()) {
   if (!isoDateStr) return { text: "Sin fecha", isUrgent: false, isSoon: false };
-  const target = new Date(isoDateStr);
+  const target = fechaLimiteLocal(isoDateStr);
   if (isNaN(target.getTime())) return { text: "Fecha inválida", isUrgent: false, isSoon: false };
   const now = refDate instanceof Date ? refDate : new Date(refDate);
 
@@ -1051,28 +1121,123 @@ function showToast(msg, isError) {
 
 let activeConfirmCancel = null;
 
-function confirmDialog(title, message) {
+/**
+ * Confirmación propia. Resuelve true/false; con `opts.valor` muestra un campo y
+ * resuelve el texto escrito (o null al cancelar).
+ */
+function confirmDialog(title, message, opts = {}) {
   if (activeConfirmCancel) activeConfirmCancel();
   return new Promise((resolve) => {
     const backdrop = $("#modal-confirm-backdrop");
+    const input = $("#confirm-input");
+    const btnOk = $("#btn-confirm-ok");
+    const btnCancel = $("#btn-confirm-cancel");
+    const pideTexto = opts.valor !== undefined;
     $("#confirm-title").textContent = title || "¿Confirmar acción?";
     $("#confirm-message").textContent = message;
+    btnOk.textContent = opts.ok || "Confirmar";
+    if (input) {
+      input.classList.toggle("hidden", !pideTexto);
+      input.value = pideTexto ? opts.valor : "";
+      input.placeholder = opts.placeholder || "";
+    }
     openModalSpring(backdrop);
 
-    const onOk = () => { cleanup(); resolve(true); };
-    const onCancel = () => { cleanup(); resolve(false); };
+    const onOk = () => {
+      const texto = pideTexto ? input.value.trim() : true;
+      if (pideTexto && !texto) return input.focus();
+      cleanup();
+      resolve(texto);
+    };
+    const onCancel = () => { cleanup(); resolve(pideTexto ? null : false); };
+    const onEnter = (e) => { if (e.key === "Enter") { e.preventDefault(); onOk(); } };
 
     function cleanup() {
       activeConfirmCancel = null;
       closeModalSpring(backdrop);
-      $("#btn-confirm-ok").removeEventListener("click", onOk);
-      $("#btn-confirm-cancel").removeEventListener("click", onCancel);
+      btnOk.removeEventListener("click", onOk);
+      btnCancel.removeEventListener("click", onCancel);
+      if (input) input.removeEventListener("keydown", onEnter);
     }
 
     activeConfirmCancel = onCancel;
-    $("#btn-confirm-ok").addEventListener("click", onOk);
-    $("#btn-confirm-cancel").addEventListener("click", onCancel);
+    btnOk.addEventListener("click", onOk);
+    btnCancel.addEventListener("click", onCancel);
+    if (pideTexto) {
+      input.addEventListener("keydown", onEnter);
+      input.focus();
+    } else if (btnCancel.focus) {
+      btnCancel.focus(); // lo seguro por defecto
+    }
   });
+}
+
+/* ---------- Modales: foco, Escape y «Descartar cambios» ---------- */
+const CIERRA_MODAL = ".modal-close-btn, .btn-icon-close, [id^='btn-cancel-'], #btn-malla-texto-cerrar, #btn-malla-texto-cancelar, #btn-quick-cancel";
+const CAMBIA_FORMULARIO = ".color-swatch, .day-chip, .imp-star-btn, .btn-ampm-toggle, .practica-remove, #btn-add-practica, .seg-btn";
+
+async function confirmarDescarte(backdrop) {
+  const ok = await confirmDialog("Descartar cambios", "Tienes cambios sin guardar. Si cierras, se perderán.", { ok: "Descartar" });
+  if (ok) delete backdrop.dataset.sucio;
+  return ok;
+}
+
+/** El modal abierto que está encima (la confirmación va aparte). */
+function modalSuperior() {
+  return $$(".modal-backdrop:not(.hidden):not(.is-closing)").filter((b) => b.id !== "modal-confirm-backdrop").pop() || null;
+}
+
+function wireModales() {
+  // Un formulario tocado pide confirmación al cerrarse (botón, fondo o Escape).
+  $$(".modal-backdrop").forEach((b) => {
+    if (!b.querySelector("form")) return;
+    const ensuciar = () => { b.dataset.sucio = "1"; };
+    b.addEventListener("input", ensuciar);
+    b.addEventListener("change", ensuciar);
+    b.addEventListener("click", (e) => {
+      if (e.target.closest(CAMBIA_FORMULARIO)) return ensuciar();
+      const cierre = e.target === b ? b : e.target.closest(CIERRA_MODAL);
+      if (!cierre || !b.dataset.sucio) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      confirmarDescarte(b).then((ok) => { if (ok) cierre.click(); });
+    }, true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (activeConfirmCancel) return activeConfirmCancel();
+      const top = modalSuperior();
+      if (!top) return;
+      const boton = top.querySelector(CIERRA_MODAL);
+      if (boton) boton.click();
+      else closeModalSpring(top);
+    } else if (e.key === "Tab") {
+      // El foco no sale del modal abierto.
+      const top = activeConfirmCancel ? $("#modal-confirm-backdrop") : modalSuperior();
+      if (!top) return;
+      const focos = $$("button, a[href], input, textarea, [tabindex]:not([tabindex='-1'])", top)
+        .filter((el) => !el.disabled && el.getClientRects().length);
+      if (!focos.length) return;
+      const borde = e.shiftKey ? focos[0] : focos[focos.length - 1];
+      if (document.activeElement === borde || !top.contains(document.activeElement)) {
+        e.preventDefault();
+        focos[e.shiftKey ? focos.length - 1 : 0].focus();
+      }
+    }
+  });
+
+  const versionEl = $("#app-version");
+  if (versionEl) versionEl.textContent = APP_VERSION;
+  const btnDiagnostico = $("#btn-copiar-diagnostico");
+  if (btnDiagnostico) btnDiagnostico.addEventListener("click", copiarDiagnostico);
+  const btnSaltar = $("#btn-saltar");
+  if (btnSaltar) btnSaltar.addEventListener("click", () => $("#main-content").focus());
+
+  // Antes eran manejadores en línea (la CSP ya no los permite).
+  document.addEventListener("submit", (e) => { if (e.target.hasAttribute("data-sin-envio")) e.preventDefault(); });
+  document.addEventListener("click", (e) => { if (e.target.closest(".task-enlace-badge")) e.stopPropagation(); }, true);
+  document.addEventListener("focusin", (e) => { if (e.target.classList?.contains("practica-nota")) e.target.select(); });
 }
 
 function actualizarBadgeTareas(pendingCount) {
@@ -1115,12 +1280,12 @@ function applyTheme(theme) {
     if ($("#theme-icon-sun")) $("#theme-icon-sun").classList.remove("hidden");
     if ($("#theme-icon-moon")) $("#theme-icon-moon").classList.add("hidden");
     if ($("#theme-toggle-label")) $("#theme-toggle-label").textContent = "Día";
-    if ($('meta[name="theme-color"]')) $('meta[name="theme-color"]').setAttribute("content", "#0D140F");
+    if ($('meta[name="theme-color"]')) $('meta[name="theme-color"]').setAttribute("content", "#0F1311");
   } else {
     if ($("#theme-icon-sun")) $("#theme-icon-sun").classList.add("hidden");
     if ($("#theme-icon-moon")) $("#theme-icon-moon").classList.remove("hidden");
     if ($("#theme-toggle-label")) $("#theme-toggle-label").textContent = "Noche";
-    if ($('meta[name="theme-color"]')) $('meta[name="theme-color"]').setAttribute("content", "#F4F6EE");
+    if ($('meta[name="theme-color"]')) $('meta[name="theme-color"]').setAttribute("content", "#FAFBF8");
   }
 
   const darkToggle = $("#ajuste-modo-oscuro-toggle");
@@ -1174,9 +1339,10 @@ function closeModalSpring(backdropEl, onClosed) {
   }
   if (backdropEl.classList.contains("is-closing")) return;
 
-  const isReducedMotion = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (isReducedMotion || typeof setTimeout === "undefined") {
+  // Con movimiento reducido el CSS cambia el desplazamiento por un fundido, así que también se espera.
+  if (typeof setTimeout === "undefined") {
     backdropEl.classList.add("hidden");
+    devolverFoco(backdropEl);
     if (typeof onClosed === "function") onClosed();
     return;
   }
@@ -1190,14 +1356,23 @@ function closeModalSpring(backdropEl, onClosed) {
       sheet.style.transform = "";
       sheet.style.transition = "";
     }
+    devolverFoco(backdropEl);
     if (typeof onClosed === "function") onClosed();
   }, 210);
   backdropEl._closeTimer = timer;
 }
 
+function devolverFoco(backdropEl) {
+  const origen = backdropEl._retorno;
+  backdropEl._retorno = null;
+  if (origen && origen.isConnected && typeof origen.focus === "function") origen.focus({ preventScroll: true });
+}
+
 function openModalSpring(backdropEl) {
   if (typeof backdropEl === "string") backdropEl = $(backdropEl);
   if (!backdropEl) return;
+  if (backdropEl.classList.contains("hidden")) backdropEl._retorno = document.activeElement;
+  if (backdropEl.dataset) delete backdropEl.dataset.sucio;
   if (backdropEl._closeTimer) {
     clearTimeout(backdropEl._closeTimer);
     backdropEl._closeTimer = null;
@@ -1215,7 +1390,8 @@ function initModalDragToDismiss() {
   if (typeof document === "undefined") return;
   $$(".modal-backdrop").forEach(backdrop => {
     const sheet = backdrop.querySelector(".modal, .modal-sheet");
-    if (!sheet || sheet.dataset.dragInit) return;
+    // La confirmación no se descarta arrastrando: hay que responder.
+    if (!sheet || sheet.dataset.dragInit || backdrop.id === "modal-confirm-backdrop") return;
     sheet.dataset.dragInit = "true";
 
     let startY = 0;
@@ -1269,13 +1445,14 @@ function initModalDragToDismiss() {
       canDrag = false;
       const deltaY = currentY - startY;
 
-      if (deltaY > 100) {
+      if (deltaY > 100 && !backdrop.dataset.sucio) {
         sheet.style.transition = "transform 0.22s cubic-bezier(0.32, 0, 0.67, 0)";
         sheet.style.transform = "translateY(100%)";
         setTimeout(() => {
           closeModalSpring(backdrop);
         }, 120);
       } else {
+        if (deltaY > 100) confirmarDescarte(backdrop).then((ok) => { if (ok) closeModalSpring(backdrop); });
         sheet.style.transition = "transform 0.32s cubic-bezier(0.32, 0.72, 0, 1)";
         sheet.style.transform = "translateY(0)";
         setTimeout(() => {
@@ -1301,6 +1478,11 @@ function initModalDragToDismiss() {
 /* =====================================================================
    6. NAVEGACIÓN Y VISTAS
    ===================================================================== */
+// Aparece en «Recientes» del Directorio (solo título y ruta, sin notas).
+function recordarReciente(id, title, subtitle, ver) {
+  if (typeof UNUmbralEcosistema !== "undefined") UNUmbralEcosistema.recordSharedRecent({ id, title, subtitle, ver });
+}
+
 function switchTab(tabId) {
   const isTabChange = state.currentTab !== tabId;
   if (isTabChange && typeof Haptic !== "undefined") {
@@ -1321,6 +1503,8 @@ function switchTab(tabId) {
       }
     }
   });
+
+  if (tabId === "view-malla" && isTabChange) recordarReciente("malla", "Malla Curricular", "Avance del plan", "malla");
 
   if (tabId === "view-hoy") renderHoy();
   else if (tabId === "view-horario") renderHorario();
@@ -1372,7 +1556,7 @@ async function renderHoy() {
   const esFeriadoHoy = infoFeriadoHoy.esFeriado;
   const holidayBannerEl = $("#today-holiday-banner");
   const btnMarcarFeriado = $("#btn-marcar-feriado-hoy");
-  if (btnMarcarFeriado) btnMarcarFeriado.classList.toggle("hidden", esFeriadoHoy);
+  if (btnMarcarFeriado) btnMarcarFeriado.classList.toggle("hidden", esFeriadoHoy || Boolean(infoFeriadoHoy.claseExcepcional));
   actualizarBannerFeriado(holidayBannerEl, fechaHoyStr, infoFeriadoHoy);
 
   const todayKey = getTodayDayKey();
@@ -1398,8 +1582,8 @@ async function renderHoy() {
       <div class="empty-card">
         <div class="empty-card-icon-wrap">${ICONS.calendar}</div>
         <strong>${sinCursosAun ? "Aún no has cargado tu horario" : "Sin clases programadas para hoy"}</strong>
-        <p>${sinCursosAun ? "Importa tu horario oficial del ciclo 2026-II (VIII ciclo) en un clic." : "No tienes materias agendadas para el día de hoy."}</p>
-        ${sinCursosAun ? `<button type="button" class="btn-primary btn-sm" id="btn-hoy-cargar-2026-2" style="margin-top:10px;">Cargar Mi Horario 2026-II</button>` : ""}
+        <p>${sinCursosAun ? "Prueba con un horario de ejemplo. Para usar el tuyo, impórtalo desde un JSON o conecta la nube en Más." : "No tienes materias agendadas para el día de hoy."}</p>
+        ${sinCursosAun ? `<button type="button" class="btn-primary btn-sm" id="btn-hoy-cargar-2026-2" style="margin-top:10px;">Cargar horario de ejemplo</button>` : ""}
       </div>`;
     if (sinCursosAun) {
       const btnHoyImport = $("#btn-hoy-cargar-2026-2", listEl);
@@ -1409,7 +1593,7 @@ async function renderHoy() {
     listEl.innerHTML = classesToday.map(c => {
       const cancelada = esFeriadoHoy || (typeof esClaseCancelada === "function" ? esClaseCancelada : window.esClaseCancelada)(c.id, c.curso_id, fechaHoyStr, excepciones);
       const exItem = excepciones.find(e => e.fecha === fechaHoyStr && (e.tipo === "cancelada" && (e.clase_id === c.id || (!e.clase_id && e.curso_id === c.curso_id))));
-      const asistHoy = asistencias.find(a => a.curso_id === c.curso_id && a.fecha === fechaHoyStr);
+      const asistHoy = marcaDeSesion(asistencias, c.curso_id, c.id, fechaHoyStr);
       return renderClassCardHTML(c, {
         isHoy: true,
         cancelada,
@@ -1483,22 +1667,13 @@ async function renderHoy() {
         badgeHuecos.textContent = `${huecos.length} ${huecos.length === 1 ? "hueco" : "huecos"}`;
       }
 
-      // Ordenar tareas pendientes por importancia y vencimiento próximo
-      const tareasDisponibles = [...pendingTasks].sort((a, b) => {
-        const impA = Number(a.importancia) || 1;
-        const impB = Number(b.importancia) || 1;
-        if (impB !== impA) return impB - impA;
-        if (a.fecha_limite && b.fecha_limite) return new Date(a.fecha_limite) - new Date(b.fecha_limite);
-        return a.fecha_limite ? -1 : 1;
-      });
-
       // Control para NO repetir tareas en múltiples huecos libres (Punto 2)
       const tareasAsignadas = new Set();
 
       listHuecos.innerHTML = huecos.map(h => {
-        const noAsignadas = tareasDisponibles.filter(t => !tareasAsignadas.has(t.id));
-        // Modo Enfoque: Sugerir exactamente 1 tarea prioritaria por hueco
-        const tareaEnfoque = noAsignadas.length > 0 ? noAsignadas[0] : null;
+        const noAsignadas = pendingTasks.filter(t => !tareasAsignadas.has(t.id));
+        // Modo Enfoque: exactamente 1 tarea por hueco, la prioritaria entre las que caben
+        const tareaEnfoque = sugerirTareas(h, noAsignadas)[0] || null;
         if (tareaEnfoque) tareasAsignadas.add(tareaEnfoque.id);
 
         const rangoTexto = h.enCurso
@@ -1517,7 +1692,7 @@ async function renderHoy() {
                   ${escapeHtml(tareaEnfoque.titulo)}
                 </div>
                 <div style="font-size:11px; color:var(--text-secondary); display:flex; align-items:center; gap:5px; flex-wrap:nowrap; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">
-                  ${tareaEnfoque.materia ? `<span style="color:${tareaEnfoque.color || 'var(--deep-leaf)'}; font-weight:600; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(tareaEnfoque.materia)}</span> <span style="opacity:0.35;">·</span> ` : ""}
+                  ${tareaEnfoque.materia ? `${puntoCursoHtml(tareaEnfoque.color)}<span style="font-weight:600; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(tareaEnfoque.materia)}</span> <span style="opacity:0.35;">·</span> ` : ""}
                   <span style="font-weight:500; flex-shrink:0;">Nivel ${tareaEnfoque.importancia || 1}</span>
                 </div>
               </div>
@@ -1525,9 +1700,9 @@ async function renderHoy() {
                 ${ICONS.check} Lista
               </button>
             </div>`
-          : (pendingTasks.length > 0 && tareasAsignadas.size >= pendingTasks.length
-              ? `<p style="font-size:11.5px; color:var(--text-secondary); margin:8px 0 0 0; padding-top:8px; border-top:1px solid var(--border-hairline);">Tus tareas pendientes ya fueron programadas en los huecos anteriores. ¡Aprovecha para descansar o repasar!</p>`
-              : `<p style="font-size:11.5px; color:var(--text-secondary); margin:8px 0 0 0; padding-top:8px; border-top:1px solid var(--border-hairline);">No tienes tareas universitarias pendientes. ¡Aprovecha para descansar!</p>`);
+          : `<p style="font-size:11.5px; color:var(--text-secondary); margin:8px 0 0 0; padding-top:8px; border-top:1px solid var(--border-hairline);">${pendingTasks.length === 0
+              ? "No tienes tareas pendientes."
+              : (noAsignadas.length === 0 ? "Tus tareas ya tienen hueco más arriba." : "Hueco corto para tus tareas pendientes.")}</p>`;
 
         return `
           <div style="background:var(--surface-card); border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:11px 13px; box-shadow:var(--shadow-xs);">
@@ -1545,7 +1720,7 @@ async function renderHoy() {
       $$('.hueco-enfoque-clickable', listHuecos).forEach(el => {
         el.addEventListener("click", () => {
           const tid = el.dataset.taskId;
-          if (tid && typeof openModalTask === "function") openModalTask(tid);
+          if (tid) openEditTaskModal(tid);
         });
       });
 
@@ -1583,13 +1758,13 @@ async function renderHoy() {
   const urgentTasks = pendingTasks.filter(t => {
     if (t.importancia >= 4) return true;
     if (!t.fecha_limite) return false;
-    const diff = new Date(t.fecha_limite).getTime() - nowMs;
+    const diff = fechaLimiteLocal(t.fecha_limite).getTime() - nowMs;
     return diff <= (48 * 60 * 60 * 1000);
   });
 
   urgentTasks.sort((a, b) => {
-    const timeA = a.fecha_limite ? new Date(a.fecha_limite).getTime() : 9999999999999;
-    const timeB = b.fecha_limite ? new Date(b.fecha_limite).getTime() : 9999999999999;
+    const timeA = a.fecha_limite ? fechaLimiteLocal(a.fecha_limite).getTime() : 9999999999999;
+    const timeB = b.fecha_limite ? fechaLimiteLocal(b.fecha_limite).getTime() : 9999999999999;
     if (Math.abs(timeA - timeB) < 3600000) {
       return b.importancia - a.importancia;
     }
@@ -1613,9 +1788,9 @@ async function renderHoy() {
               <div class="urgent-task-hoy-clickable" style="min-width:0; flex:1; cursor:pointer;" title="Ver o editar tarea">
                 <div style="font-size:12.5px; font-weight:600; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px;">${escapeHtml(t.titulo)}</div>
                 <div style="font-size:11px; color:var(--text-secondary); display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                  ${t.materia ? `<span style="color:${t.color || 'var(--deep-leaf)'}; font-weight:600;">${escapeHtml(t.materia)}</span> <span style="opacity:0.4;">·</span> ` : ""}
+                  ${t.materia ? `<span>${puntoCursoHtml(t.color)}<span style="font-weight:600;">${escapeHtml(t.materia)}</span></span> <span style="opacity:0.4;">·</span> ` : ""}
                   <span style="font-weight:500;">Nivel ${t.importancia || 1}</span>
-                  ${t.fecha_limite ? `<span style="opacity:0.4;">·</span> <span>Vence: ${escapeHtml(t.fecha_limite.replace('T', ' '))}</span>` : ""}
+                  ${t.fecha_limite ? `<span style="opacity:0.4;">·</span> <span>${escapeHtml(formatRelativeDue(t.fecha_limite).text)}</span>` : ""}
                 </div>
               </div>
               <button type="button" class="btn-secondary btn-sm" data-action="completar-tarea-hoy" data-task-id="${escapeHtml(t.id)}" style="font-size:11px; padding:3px 9px; border-radius:var(--radius-pill); flex-shrink:0;">
@@ -1658,10 +1833,15 @@ async function renderHoy() {
       el.addEventListener("click", (e) => {
         const row = el.closest("[data-task-id]");
         const tid = row?.dataset.taskId;
-        if (tid && typeof openModalTask === "function") openModalTask(tid);
+        if (tid) openEditTaskModal(tid);
       });
     });
   }
+}
+
+/** El color del curso va en un punto: como color de texto, los pasteles no se leen. */
+function puntoCursoHtml(color) {
+  return color ? `<span aria-hidden="true" style="display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; flex-shrink:0; background:${escapeHtml(colorPuntoCalendario(color))};"></span>` : "";
 }
 
 function formatearTiempoRestanteHMS(diffSeconds) {
@@ -1853,8 +2033,7 @@ function renderLiveStatusCard(classesToday, excepciones = [], fechaHoyStr = "", 
   const nextClass = clasesActivas.find(c => timeToMinutes(c.hora_inicio) > currentMin);
 
   if (nextClass) {
-    const [hIni, mIni] = nextClass.hora_inicio.split(":").map(Number);
-    const sSec = hIni * 3600 + mIni * 60;
+    const sSec = timeToMinutes(nextClass.hora_inicio) * 60;
     const curNow = new Date();
     const curSec = curNow.getHours() * 3600 + curNow.getMinutes() * 60 + curNow.getSeconds();
     const untilSec = Math.max(0, sSec - curSec);
@@ -1914,7 +2093,21 @@ function renderLiveStatusCard(classesToday, excepciones = [], fechaHoyStr = "", 
     </div>`;
 }
 
-function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepciones, asistencias) {
+/** Marca de asistencia de una sesión. Las antiguas sin clase_id valen para todo el día. */
+function marcaDeSesion(asistencias, cursoId, claseId, fecha) {
+  const delDia = asistencias.filter((a) => a.curso_id === cursoId && a.fecha === fecha);
+  return (claseId && delDia.find((a) => a.clase_id === claseId)) || delDia.find((a) => !a.clase_id);
+}
+
+async function guardarAsistencia(asistencias, cursoId, claseId, fecha, estado) {
+  const previa = marcaDeSesion(asistencias, cursoId, claseId, fecha);
+  const id = claseId ? `${cursoId}_${claseId}_${fecha}` : `${cursoId}_${fecha}`;
+  // Una marca antigua de esta misma sesión con otro id chocaría con el índice único [clase_id+fecha].
+  if (previa && claseId && previa.clase_id === claseId && previa.id !== id) await db.asistencia.delete(previa.id);
+  await db.asistencia.put({ id, curso_id: cursoId, clase_id: claseId, fecha, estado });
+}
+
+function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepciones, asistencias, alTerminar = () => {}) {
   $$("button[data-action^='asist-']", container).forEach(btn => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -1925,10 +2118,10 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
       const nuevoEstado = action.replace("asist-", ""); // 'presente' | 'falta' | 'justificada'
 
       const c = classesToday.find(x => x.id === claseId);
-      const asistPrev = asistencias.find(a => a.curso_id === cursoId && a.fecha === fechaHoyStr);
+      const asistPrev = marcaDeSesion(asistencias, cursoId, claseId, fechaHoyStr);
 
       if (asistPrev && asistPrev.estado === nuevoEstado) {
-        await db.asistencia.delete(asistPrev.id || `${cursoId}_${fechaHoyStr}`);
+        await db.asistencia.delete(asistPrev.id);
         showToast("Registro de asistencia retirado.");
       } else {
         if (nuevoEstado === "falta") {
@@ -1958,13 +2151,7 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
 
           const umbralCruzado = (typeof detectarUmbralCruzado === "function" ? detectarUmbralCruzado : window.detectarUmbralCruzado)(faltasAntes, faltasDespues, resPrev.totalSesiones, [10, 20, 30]);
 
-          await db.asistencia.put({
-            id: `${cursoId}_${fechaHoyStr}`,
-            curso_id: cursoId,
-            clase_id: claseId,
-            fecha: fechaHoyStr,
-            estado: nuevoEstado
-          });
+          await guardarAsistencia(asistencias, cursoId, claseId, fechaHoyStr, nuevoEstado);
 
           if (umbralCruzado) {
             const restante = Math.max(0, resPrev.maxFaltasPermitidas - faltasDespues);
@@ -1977,13 +2164,7 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
             showToast(`Falta registrada en ${c?.materia || "el curso"}.`);
           }
         } else {
-          await db.asistencia.put({
-            id: `${cursoId}_${fechaHoyStr}`,
-            curso_id: cursoId,
-            clase_id: claseId,
-            fecha: fechaHoyStr,
-            estado: nuevoEstado
-          });
+          await guardarAsistencia(asistencias, cursoId, claseId, fechaHoyStr, nuevoEstado);
           showToast(nuevoEstado === "presente" ? "Asistencia registrada" : "Justificación registrada");
         }
       }
@@ -1991,6 +2172,7 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
       if (typeof reprogramarTodo === "function") reprogramarTodo();
       renderHoy();
       if ($("#view-cursos") && $("#view-cursos").classList.contains("active")) renderCursos();
+      alTerminar();
     });
   });
 
@@ -2001,19 +2183,22 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
       const claseId = btn.dataset.claseId;
       const cursoId = btn.dataset.cursoId;
       const c = classesToday.find(x => x.id === claseId);
-      const motivo = prompt(`Motivo de suspensión para hoy (${c?.materia || "Clase"}):`, "Profesor no asistió");
-      if (motivo !== null && motivo.trim()) {
+      const motivo = await confirmDialog("Cancelar la clase de hoy", `Motivo de suspensión de ${c?.materia || "la clase"}:`, {
+        valor: "Profesor no asistió", placeholder: "Ej.: el docente avisó que no viene", ok: "Cancelar clase"
+      });
+      if (motivo) {
         await db.excepciones.put({
           id: `ex_${Date.now()}`,
           fecha: fechaHoyStr,
           tipo: "cancelada",
           clase_id: claseId,
           curso_id: cursoId,
-          motivo: motivo.trim()
+          motivo
         });
         showToast("Sesión marcada como cancelada.");
         if (typeof reprogramarTodo === "function") reprogramarTodo();
         renderHoy();
+        alTerminar();
       }
     });
   });
@@ -2025,12 +2210,20 @@ function wireTodayAttendanceEvents(container, classesToday, fechaHoyStr, excepci
       const claseId = btn.dataset.claseId;
       const cursoId = btn.dataset.cursoId;
       const ex = excepciones.find(x => x.fecha === fechaHoyStr && x.tipo === "cancelada" && (x.clase_id === claseId || (!x.clase_id && x.curso_id === cursoId)));
+      const feriado = obtenerInfoFeriadoDia(fechaHoyStr, excepciones);
       if (ex) {
         await db.excepciones.delete(ex.id);
         showToast("Sesión restaurada.");
-        if (typeof reprogramarTodo === "function") reprogramarTodo();
-        renderHoy();
+      } else if (feriado.oficial) {
+        await db.excepciones.put({ id: `ex_${Date.now()}`, fecha: fechaHoyStr, tipo: "clase_excepcional", motivo: "Clase en feriado", curso_id: null });
+        showToast("Clase excepcional marcada: hoy se muestra tu horario normal.");
+      } else {
+        showToast("Quita el feriado desde el aviso de Hoy.");
+        return;
       }
+      if (typeof reprogramarTodo === "function") reprogramarTodo();
+      renderHoy();
+      alTerminar();
     });
   });
 }
@@ -2042,7 +2235,7 @@ function renderClassCardHTML(c, opts = {}) {
   const esAct = Boolean(c.esActividad);
 
   return `
-    <div class="class-card ${cancelada ? "is-cancelled" : ""}" data-id="${c.id}" data-curso-id="${c.curso_id || ""}">
+    <div class="class-card ${cancelada ? "is-cancelled" : ""}" data-id="${escapeHtml(c.id)}" data-curso-id="${escapeHtml(c.curso_id || "")}">
       <div class="class-card-stripe" style="background:${color}"></div>
       <div class="class-card-main">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -2158,8 +2351,8 @@ function actualizarPreviewCiclo() {
   const s17 = semanas.find(s => s.numero === 17);
 
   if (finPreviewEl) finPreviewEl.textContent = `${finCalc} (17 semanas)`;
-  if (s8PreviewEl) s8PreviewEl.textContent = s8 ? `${s8.inicio} al ${s8.fin}` : "-";
-  if (s17PreviewEl) s17PreviewEl.textContent = s17 ? `${s17.inicio} al ${s17.fin}` : "-";
+  if (s8PreviewEl) s8PreviewEl.textContent = s8 ? `${fechaDMY(s8.inicio)} al ${fechaDMY(s8.fin)}` : "-";
+  if (s17PreviewEl) s17PreviewEl.textContent = s17 ? `${fechaDMY(s17.inicio)} al ${fechaDMY(s17.fin)}` : "-";
 }
 
 async function guardarCiclo(e) {
@@ -2284,7 +2477,7 @@ async function renderCicloRoadmap() {
           ${haConcluido ? `<span style="background: rgba(210,50,50,0.15); color: var(--status-danger); padding: 2px 8px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 700;">17 Semanas Concluidas</span>` : ""}
         </div>
         <p style="margin: 4px 0 0; font-size: 12px; color: var(--text-secondary);">
-          ${ciclo.fecha_inicio} al ${ciclo.fecha_fin} · 17 Semanas académicas
+          ${escapeHtml(fechaDMY(ciclo.fecha_inicio))} al ${escapeHtml(fechaDMY(ciclo.fecha_fin))} · 17 Semanas académicas
           ${semanaActual ? `· <strong>Semana ${semanaActual.numero} en curso</strong>` : (haConcluido ? "· Semestre completado" : "· Ciclo por iniciar")}
         </p>
       </div>
@@ -2404,7 +2597,7 @@ async function renderHorario() {
         <strong>Horario no configurado</strong>
         <p>${emptyAction ? emptyAction.hint : "Asigna día y hora a tus cursos para ver la distribución semanal."}</p>
         <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:10px;">
-          ${cursosCount === 0 ? `<button type="button" class="btn-primary btn-sm" id="btn-horario-cargar-2026-2">Cargar Mi Horario 2026-II</button>` : ""}
+          ${cursosCount === 0 ? `<button type="button" class="btn-primary btn-sm" id="btn-horario-cargar-2026-2">Cargar horario de ejemplo</button>` : ""}
           <button class="btn-secondary btn-sm" id="btn-add-class-empty-mat">${emptyAction ? emptyAction.label : "Añadir Clase"}</button>
         </div>
       </div>`;
@@ -2920,7 +3113,7 @@ function renderMatrixTableHTML(classes) {
 
       cardsHtml += `
         <div class="matrix-cell-card gcal-event-card ${esCorta ? 'is-short-block' : ''}"
-             data-id="${c.id}"
+             data-id="${escapeHtml(c.id)}"
              style="top:${top}px; height:${height}px; left:${leftStyle}; width:${widthStyle}; background:${color}; color:${textColor}; border-color:${borderColor}; border-left-color:${borderColor};${esCorta ? 'padding: 2px 6px; display: flex; align-items: center; overflow: hidden;' : ''}"
              title="${escapeHtml(c.materia)} (${rangoHora12})${c.aula ? ' · ' + escapeHtml(c.aula) : ''}${c.profesor ? ' · ' + escapeHtml(c.profesor) : ''}">
           <div class="matrix-cell-card-title" style="${esCorta ? 'font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%;' : ''}">${escapeHtml(c.materia)}</div>
@@ -3014,84 +3207,18 @@ function wireMatrixJumpBar(container) {
    ===================================================================== */
 function seleccionarFiltroAsignatura(subjectKey) {
   state.tasksMateriaFilter = subjectKey;
-  const menu = $("#subject-dropdown-menu");
-  const btn = $("#btn-subject-dropdown-toggle");
-  if (menu) menu.classList.add("hidden");
-  if (btn) {
-    btn.classList.remove("open");
-    btn.setAttribute("aria-expanded", "false");
-  }
   renderTareas();
 }
 
-function renderSubjectFilterUI(subjectsList, allTasks, totalPendingCount, subjectMap) {
-  const currentSub = state.tasksMateriaFilter ? subjectMap[state.tasksMateriaFilter] : null;
-
-  // 1. Actualizar disparador / botón selector
-  const dotEl = $("#subject-indicator-dot");
-  const labelEl = $("#subject-current-label");
-  const countEl = $("#subject-current-count");
-
-  if (dotEl && labelEl && countEl) {
-    if (currentSub) {
-      dotEl.style.background = normalizarColorPastel(currentSub.color);
-      labelEl.textContent = currentSub.materia;
-      countEl.textContent = `${currentSub.taskCount}`;
-    } else {
-      dotEl.style.background = "var(--tea-green)";
-      labelEl.textContent = "Todas las materias";
-      countEl.textContent = `${totalPendingCount}`;
-    }
+function renderSubjectFilterUI(subjectsList, totalPendingCount) {
+  const selector = $("#select-subject-filter");
+  if (selector) {
+    selector.innerHTML = `<option value="">Todas las materias (${totalPendingCount})</option>` +
+      subjectsList.map((sub) => `<option value="${escapeHtml(sub.key)}">${escapeHtml(sub.materia)} (${sub.taskCount})</option>`).join("");
+    selector.value = state.tasksMateriaFilter || "";
   }
 
-  // 2. Menú desplegable Popover
-  const hintEl = $("#subject-dropdown-total-hint");
-  if (hintEl) {
-    hintEl.textContent = `${subjectsList.length} ${subjectsList.length === 1 ? "materia" : "materias"}`;
-  }
-
-  const optionsContainer = $("#subject-dropdown-options");
-  if (optionsContainer) {
-    const isAllSelected = !state.tasksMateriaFilter;
-    let optionsHtml = `
-      <div class="subject-dropdown-item ${isAllSelected ? "selected" : ""}" role="option" aria-selected="${isAllSelected ? "true" : "false"}" data-subject="">
-        <span class="subject-item-indicator" style="background:var(--tea-green)"></span>
-        <div class="subject-item-info">
-          <span class="subject-item-title">Todas las materias</span>
-          <span class="subject-item-sub">Ver tareas de todas las asignaturas (${allTasks.length} registradas)</span>
-        </div>
-        <span class="subject-item-count">${totalPendingCount}</span>
-        ${isAllSelected ? `<svg class="subject-item-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>` : ""}
-      </div>`;
-
-    subjectsList.forEach(sub => {
-      const isSelected = state.tasksMateriaFilter === sub.key;
-      const subtitle = [sub.aula, sub.profesor].filter(Boolean).join(" · ") || "Asignatura del horario";
-      const safeColor = normalizarColorPastel(sub.color);
-
-      optionsHtml += `
-        <div class="subject-dropdown-item ${isSelected ? "selected" : ""}" role="option" aria-selected="${isSelected ? "true" : "false"}" data-subject="${escapeHtml(sub.key)}">
-          <span class="subject-item-indicator" style="background:${safeColor}"></span>
-          <div class="subject-item-info">
-            <span class="subject-item-title">${escapeHtml(sub.materia)}</span>
-            <span class="subject-item-sub">${escapeHtml(subtitle)}</span>
-          </div>
-          <span class="subject-item-count">${sub.taskCount}</span>
-          ${isSelected ? `<svg class="subject-item-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>` : ""}
-        </div>`;
-    });
-
-    optionsContainer.innerHTML = optionsHtml;
-
-    $$(".subject-dropdown-item", optionsContainer).forEach(item => {
-      item.onclick = (e) => {
-        e.stopPropagation();
-        seleccionarFiltroAsignatura(item.dataset.subject);
-      };
-    });
-  }
-
-  // 3. Chips horizontales táctiles para celular
+  // Chips de acceso rápido
   const chipsContainer = $("#subject-quick-chips");
   if (chipsContainer) {
     if (subjectsList.length === 0) {
@@ -3188,7 +3315,7 @@ async function renderTareas() {
   const totalPendingCount = allTasks.filter(t => !t.completada).length;
   actualizarBadgeTareas(totalPendingCount);
 
-  renderSubjectFilterUI(subjectsList, allTasks, totalPendingCount, subjectMap);
+  renderSubjectFilterUI(subjectsList, totalPendingCount);
 
   // MODO ESTA SEMANA (Agrupado por prioridad y fecha)
   if (state.tasksFilter === "semana") {
@@ -3291,7 +3418,7 @@ async function renderTareas() {
 
 const MESES_LABEL = [
   "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-  "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
 ];
 
 async function renderCalendarioMensual() {
@@ -3462,7 +3589,7 @@ async function renderCalDayDetail(fechaStr, clases, tareas, eventos, excepciones
       <div class="empty-card" style="padding:18px 14px; text-align:center;">
         <strong style="font-size:13.5px; color:var(--text-primary); margin-bottom:4px;">Fecha fuera del ciclo académico</strong>
         <p style="font-size:12px; color:var(--text-secondary); margin:0; line-height:1.45;">
-          El ciclo actual (${escapeHtml(cicloActivo?.nombre || 'Ciclo Universitario')}) abarca del ${fechaIniCiclo || 'inicio'} al ${fechaFinCiclo || 'fin'}. Las clases regulares no se proyectan fuera de este período.
+          El ciclo actual (${escapeHtml(cicloActivo?.nombre || 'Ciclo Universitario')}) abarca del ${escapeHtml(fechaDMY(fechaIniCiclo) || 'inicio')} al ${escapeHtml(fechaDMY(fechaFinCiclo) || 'fin')}. Las clases regulares no se proyectan fuera de este período.
         </p>
       </div>`;
     panel.classList.remove("hidden");
@@ -3483,12 +3610,12 @@ async function renderCalDayDetail(fechaStr, clases, tareas, eventos, excepciones
   eventosDelDia.forEach(ev => {
     const cursoNombre = cursosMap[ev.curso_id]?.nombre || "Curso";
     itemsHtml += `
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:rgba(239,68,68,0.1);border-left:3px solid #ef4444;border-radius:var(--radius-sm);font-size:12px;">
-        <div>
-          <strong style="color:#ef4444;">${ev.tipo.toUpperCase()}: ${escapeHtml(ev.titulo)}</strong>
-          <div style="color:var(--text-secondary);font-size:11px;">${escapeHtml(cursoNombre)}${ev.hora ? ` · ${formatTime12(ev.hora)}` : ""}${ev.aula ? ` · ${escapeHtml(ev.aula)}` : ""}</div>
-        </div>
-      </div>
+      <button type="button" class="cal-item is-evento" data-evento-id="${escapeHtml(ev.id)}" title="Editar evento">
+        <span>
+          <strong>${escapeHtml(String(ev.tipo || "evento").toUpperCase())}: ${escapeHtml(ev.titulo)}</strong>
+          <span class="cal-item-sub">${escapeHtml(cursoNombre)}${ev.hora ? ` · ${formatTime12(ev.hora)}` : ""}${ev.aula ? ` · ${escapeHtml(ev.aula)}` : ""}</span>
+        </span>
+      </button>
     `;
   });
 
@@ -3496,10 +3623,11 @@ async function renderCalDayDetail(fechaStr, clases, tareas, eventos, excepciones
     const cancelada = (typeof esClaseCancelada === "function" ? esClaseCancelada : window.esClaseCancelada)(c.id, c.curso_id, fechaStr, excepciones);
     const color = normalizarColorPastel(c.color || COLOR_CURSO_DEFECTO);
     itemsHtml += `
-      <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--surface-subtle);border-left:3px solid ${color};border-radius:var(--radius-sm);font-size:12px;opacity:${cancelada ? 0.6 : 1};">
+      <div class="cal-item" style="opacity:${cancelada ? 0.6 : 1};">
+        ${puntoCursoHtml(color)}
         <div style="flex:1;">
           <strong>${escapeHtml(c.materia)}</strong>
-          <div style="color:var(--text-secondary);font-size:11px;">
+          <div class="cal-item-sub">
             ${formatTimeRange12(c.hora_inicio, c.hora_fin)} ${c.aula ? `· ${escapeHtml(c.aula)}` : ""}${cancelada ? " · (Cancelada)" : ""}
           </div>
         </div>
@@ -3520,7 +3648,7 @@ async function renderCalDayDetail(fechaStr, clases, tareas, eventos, excepciones
     const imp = Math.min(5, Math.max(1, Number(t.importancia) || 3));
     const colorTarea = t.completada ? "#10B981" : (COLORES_IMPORTANCIA_TAREA_MAP[imp] || "#FB923C");
     itemsHtml += `
-      <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--surface-subtle);border-left:3px solid ${colorTarea};border-radius:var(--radius-sm);font-size:12px;border-top:1px solid var(--border-hairline);border-right:1px solid var(--border-hairline);border-bottom:1px solid var(--border-hairline);">
+      <div class="cal-item">
         <span style="color:${colorTarea};display:inline-flex;align-items:center;">${t.completada ? ICONS.check : '<span style="font-size:11px;font-weight:700;">●</span>'}</span>
         <div style="flex:1;">
           <span style="font-weight:600;${t.completada ? 'text-decoration:line-through;opacity:0.7;' : ''}">${escapeHtml(t.titulo)}</span>
@@ -3535,6 +3663,7 @@ async function renderCalDayDetail(fechaStr, clases, tareas, eventos, excepciones
   }
 
   listEl.innerHTML = itemsHtml;
+  $$("[data-evento-id]", listEl).forEach((b) => b.addEventListener("click", () => openModalEvento(b.dataset.eventoId)));
   panel.classList.remove("hidden");
 }
 
@@ -3551,18 +3680,18 @@ function renderTaskCardHTML(t, refDate = new Date()) {
       const diffSec = Math.floor((target - now) / 1000);
       const data = formatearCuentaRegresivaEntrega(diffSec);
       if (data) {
-        countdownHTML = safeHtml`<span class="task-countdown-badge ${data.urgencyClass}" data-due="${t.fecha_limite}" title="Tiempo restante para entrega"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span class="task-countdown-text">${data.text}</span></span>`;
+        countdownHTML = safeHtml`<span class="task-countdown-badge ${data.urgencyClass}" data-due="${escapeHtml(t.fecha_limite)}" title="Tiempo restante para entrega"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span class="task-countdown-text">${data.text}</span></span>`;
       }
     }
   }
 
   const safeEnlace = sanitizarUrlSegura(t.enlace);
-  const enlaceBadge = safeEnlace ? safeHtml`<a href="${safeEnlace}" target="_blank" rel="noopener noreferrer" class="task-enlace-badge" onclick="event.stopPropagation();" title="Abrir enlace"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg> Enlace</a>` : rawHtml("");
+  const enlaceBadge = safeEnlace ? safeHtml`<a href="${safeEnlace}" target="_blank" rel="noopener noreferrer" class="task-enlace-badge" title="Abrir enlace"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg> Enlace</a>` : rawHtml("");
 
   const descHTML = t.notas ? safeHtml`<div class="task-card-desc">${t.notas}</div>` : rawHtml("");
 
   return safeHtml`
-    <div class="task-card ${t.completada ? "completed" : ""}" data-id="${t.id}">
+    <div class="task-card ${t.completada ? "completed" : ""}" data-id="${escapeHtml(t.id)}">
       <div class="task-check-circle" data-action="toggle" title="Alternar estado de finalización">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="20 6 9 17 4 12"></polyline>
@@ -3631,22 +3760,34 @@ function wireTaskCardEvents(containerEl) {
    9.5 VISTA: MIS CURSOS Y NOTAS
    ===================================================================== */
 function refrescarVistaActual() {
-  const t = state.currentTab;
-  if (t === "view-hoy") renderHoy();
-  else if (t === "view-horario") renderHorario();
-  else if (t === "view-cursos") renderCursos();
-  else if (t === "view-tareas") renderTareas();
+  const vistas = {
+    "view-hoy": renderHoy, "view-horario": renderHorario, "view-cursos": renderCursos,
+    "view-tareas": renderTareas, "view-malla": renderMalla, "view-ajustes": renderAjustes
+  };
+  return vistas[state.currentTab]?.();
+}
+
+/** Selector para consultar cursos y notas de ciclos archivados (solo aparece si hay alguno). */
+function pintarSelectorCiclo(ciclos) {
+  const wrap = $("#ciclo-vista-wrap");
+  const sel = $("#select-ciclo-vista");
+  if (!wrap || !sel) return;
+  const archivados = ciclos.filter((c) => c.estado === "archivado")
+    .sort((a, b) => (b.fecha_inicio || "").localeCompare(a.fecha_inicio || ""));
+  wrap.classList.toggle("hidden", archivados.length === 0);
+  sel.innerHTML = `<option value="">Ciclo actual</option>` +
+    archivados.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)} (archivado)</option>`).join("");
+  sel.value = state.cicloVista || "";
 }
 
 async function renderCursos() {
-  const [{ list: cursos }, clases, asistencias, excepciones, cicloActivo, ajustes] = await Promise.all([
-    cargarCursos(),
-    db.clases.toArray(),
+  const [{ cursos, clases, ciclos, ciclo: cicloActivo }, asistencias, excepciones, ajustes] = await Promise.all([
+    obtenerDatosCiclo(state.cicloVista),
     db.asistencia.toArray(),
     db.excepciones.toArray(),
-    obtenerCicloActivo(),
     db.ajustes.toArray()
   ]);
+  pintarSelectorCiclo(ciclos);
   const resumenEl = $("#cursos-resumen");
   const listEl = $("#cursos-list");
 
@@ -3755,21 +3896,11 @@ function renderResumenCiclo(resultados, cursos = []) {
     ponderadoInfo = resumenPonderadoCompleto(cursos);
   }
 
-  const ponderadoHtml = ponderadoInfo && ponderadoInfo.creditosCalificados > 0
-    ? `<div class="overview-tile" title="Promedio ponderado por créditos (${ponderadoInfo.creditosCalificados} de ${ponderadoInfo.totalCreditos} créditos evaluados)">
-        <span class="overview-value">${formatNota(ponderadoInfo.promedioPonderado)}</span>
-        <span class="overview-label">Ponderado (${ponderadoInfo.creditosCalificados} Créditos)</span>
-      </div>`
-    : "";
-
-  const notaDisplay = ponderadoInfo && ponderadoInfo.creditosCalificados > 0
-    ? formatNota(ponderadoInfo.promedioPonderado)
-    : formatNota(promedioCiclo);
-  const captionDisplay = ponderadoInfo && ponderadoInfo.creditosCalificados > 0
-    ? "Promedio Ponderado"
-    : "Promedio del Ciclo";
-  const subDisplay = ponderadoInfo && ponderadoInfo.creditosCalificados > 0
-    ? `${ponderadoInfo.creditosCalificados} de ${ponderadoInfo.totalCreditos} créditos evaluados`
+  const hayPonderado = Boolean(ponderadoInfo && ponderadoInfo.creditosCompletados > 0);
+  const notaDisplay = formatNota(hayPonderado ? ponderadoInfo.promedioPonderadoOficial : promedioCiclo);
+  const captionDisplay = hayPonderado ? "Promedio Ponderado" : "Promedio del Ciclo";
+  const subDisplay = hayPonderado
+    ? `${ponderadoInfo.creditosCompletados} de ${ponderadoInfo.creditosTotales} créditos evaluados`
     : (completos.length ? `${completos.length} de ${resultados.length} cursos con notas` : "Sin evaluaciones completas");
 
   $("#cursos-resumen").innerHTML = `
@@ -3843,7 +3974,7 @@ function actualizarGraficosRendimiento(cursos = []) {
 }
 
 async function openSimuladorModal() {
-  const cursos = await db.cursos.toArray();
+  const { cursos } = await obtenerDatosCiclo(state.cicloVista);
   const input = $("#simulador-meta-input");
   if (input && !input.value) {
     input.value = "14.0";
@@ -3857,7 +3988,7 @@ function closeSimuladorModal() {
 }
 
 async function actualizarSimulador(cursosPreloaded) {
-  const cursos = cursosPreloaded || await db.cursos.toArray();
+  const cursos = cursosPreloaded || (await obtenerDatosCiclo(state.cicloVista)).cursos;
   const input = $("#simulador-meta-input");
   const meta = parseFloat(input ? input.value : 14) || 14;
 
@@ -3880,36 +4011,36 @@ async function actualizarSimulador(cursosPreloaded) {
     if (badge) {
       badge.textContent = "¡Meta Alcanzada!";
       badge.className = "badge-tag-success";
-      badge.style.background = "rgba(46,125,50,0.18)";
-      badge.style.color = "#1b6338";
+      badge.style.background = "var(--status-success-bg)";
+      badge.style.color = "var(--status-success)";
     }
     if (alerta) {
-      alerta.style.background = "rgba(46,125,50,0.12)";
-      alerta.style.color = "#1b6338";
+      alerta.style.background = "var(--status-success-bg)";
+      alerta.style.color = "var(--status-success)";
       alerta.textContent = "¡Excelente! Con tus notas aseguradas actuales ya has superado tu promedio objetivo.";
     }
   } else if (sim.esFactible) {
     if (badge) {
       badge.textContent = "Factible";
       badge.className = "badge-tag-success";
-      badge.style.background = "rgba(46,125,50,0.18)";
-      badge.style.color = "#1b6338";
+      badge.style.background = "var(--status-success-bg)";
+      badge.style.color = "var(--status-success)";
     }
     if (alerta) {
-      alerta.style.background = "rgba(46,125,50,0.12)";
-      alerta.style.color = "#1b6338";
+      alerta.style.background = "var(--status-success-bg)";
+      alerta.style.color = "var(--status-success)";
       alerta.textContent = `Necesitas promediar ${sim.notaRequeridaUniforme.toFixed(1)} en tus evaluaciones faltantes para alcanzar la meta ponderada de ${sim.meta.toFixed(1)}.`;
     }
   } else {
     if (badge) {
       badge.textContent = "Inalcanzable";
       badge.className = "badge-tag-urgent";
-      badge.style.background = "rgba(220,53,69,0.15)";
-      badge.style.color = "#a71d2a";
+      badge.style.background = "var(--status-danger-bg)";
+      badge.style.color = "var(--status-danger)";
     }
     if (alerta) {
-      alerta.style.background = "rgba(220,53,69,0.12)";
-      alerta.style.color = "#a71d2a";
+      alerta.style.background = "var(--status-danger-bg)";
+      alerta.style.color = "var(--status-danger)";
       alerta.textContent = `Matemáticamente inalcanzable: se requeriría una nota promedio de ${sim.notaRequeridaUniforme.toFixed(1)} (superior al máximo de 20.0) en las evaluaciones pendientes.`;
     }
   }
@@ -4138,6 +4269,7 @@ async function openNewCursoModal(origin) {
 async function openEditCursoModal(id) {
   const c = await db.cursos.get(id);
   if (!c) return;
+  recordarReciente(c.id, c.nombre, "Curso", "cursos");
   state.cursoModalOrigin = null;
 
   $("#modal-curso-title").textContent = "Editar Curso";
@@ -4187,21 +4319,23 @@ async function guardarCurso(e) {
   }
 
   const existentes = await db.cursos.toArray();
-  const duplicado = existentes.find(c => c.id !== id && normalizarNombre(c.nombre) === normalizarNombre(nombre));
-  if (duplicado) {
-    errorEl.textContent = `Ya tienes registrado el curso "${duplicado.nombre}".`;
-    errorEl.classList.remove("hidden");
-    return;
-  }
 
   const creditosRaw = parseInt($("#curso-creditos").value, 10);
   const creditos = Number.isFinite(creditosRaw) && creditosRaw > 0 ? Math.min(10, Math.max(1, creditosRaw)) : 3;
 
   const cicloActivo = await obtenerCicloActivo();
   const previo = id ? existentes.find(c => c.id === id) : null;
+  const cicloCurso = previo?.ciclo_id || cicloActivo?.id || "";
+  // Repetir un curso en otro ciclo es válido: el duplicado solo cuenta dentro del mismo ciclo.
+  const duplicado = existentes.find(c => c.id !== id && (!c.ciclo_id || c.ciclo_id === cicloCurso) && normalizarNombre(c.nombre) === normalizarNombre(nombre));
+  if (duplicado) {
+    errorEl.textContent = `Ya tienes registrado el curso "${duplicado.nombre}".`;
+    errorEl.classList.remove("hidden");
+    return;
+  }
   const curso = {
     id: id || uuid(),
-    ciclo_id: previo?.ciclo_id || cicloActivo?.id || "",
+    ciclo_id: cicloCurso,
     ciclo_curso: ($("#curso-ciclo-academico")?.value || "").trim(),
     tipo_condicion: $("#curso-tipo")?.value || "obligatorio",
     
@@ -4242,14 +4376,18 @@ async function eliminarCurso() {
     db.tareas.where("curso_id").equals(id).count()
   ]);
 
-  let msg = `Se eliminará "${curso.nombre}" con sus notas`;
+  let msg = `Se eliminará "${curso.nombre}" con sus notas, asistencia, eventos y excepciones`;
   msg += nClases ? ` y sus ${nClases} ${nClases === 1 ? "sesión" : "sesiones"} del horario.` : ".";
   if (nTareas) msg += ` ${nTareas} ${nTareas === 1 ? "tarea pasará" : "tareas pasarán"} a General.`;
 
   const ok = await confirmDialog("Eliminar Curso", msg);
   if (!ok) return;
 
-  await db.transaction("rw", db.cursos, db.clases, db.tareas, async () => {
+  await db.transaction("rw", [db.cursos, db.clases, db.tareas, db.asistencia, db.eventos, db.excepciones], async () => {
+    const idsClases = new Set((await db.clases.where("curso_id").equals(id).toArray()).map((c) => c.id));
+    await db.excepciones.filter((x) => x.curso_id === id || idsClases.has(x.clase_id)).delete();
+    await db.asistencia.where("curso_id").equals(id).delete();
+    await db.eventos.where("curso_id").equals(id).delete();
     await db.clases.where("curso_id").equals(id).delete();
     await db.tareas.where("curso_id").equals(id).modify({ curso_id: "" });
     await db.cursos.delete(id);
@@ -4266,12 +4404,11 @@ async function eliminarCurso() {
    ===================================================================== */
 function practicaRowHTML(p, idx) {
   const titulo = p.titulo || `Práctica ${idx + 1}`;
-  const rawNota = p.nota;
-  const nota = (rawNota === null || rawNota === undefined || rawNota === "") ? "00" : (rawNota === 0 ? "00" : rawNota);
+  const nota = p.nota ?? ""; // vacía = provisional, todavía sin calificar
   return `
     <div class="practica-row" data-id="${escapeHtml(p.id || uuid())}">
       <input type="text" class="field practica-titulo" value="${escapeHtml(titulo)}" maxlength="40" aria-label="Nombre de la evaluación ${idx + 1}">
-      <input type="number" class="field grade-input practica-nota" value="${escapeHtml(nota)}" min="0" max="20" step="0.01" inputmode="decimal" placeholder="00" aria-label="Nota de la evaluación ${idx + 1}" required onfocus="this.select()">
+      <input type="number" class="field grade-input practica-nota" value="${escapeHtml(nota)}" min="0" max="20" step="0.01" inputmode="decimal" placeholder="Ej.: 15" aria-label="Nota de la evaluación ${idx + 1}">
       <button type="button" class="icon-btn practica-remove" aria-label="Quitar evaluación ${idx + 1}" title="Quitar">${ICONS.close}</button>
     </div>`;
 }
@@ -4286,7 +4423,7 @@ function renderPracticasRows(practicas) {
 /** Lee y valida el formulario de notas. Las notas fuera de 0–20 se marcan y no se cuentan. */
 function leerEvaluacionDelFormulario() {
   const errores = [];
-  const validar = (input, nombre, obligatorio = false) => {
+  const validar = (input, nombre) => {
     input.classList.remove("invalid");
     if (input.validity && input.validity.badInput) {
       input.classList.add("invalid");
@@ -4294,13 +4431,7 @@ function leerEvaluacionDelFormulario() {
       return null;
     }
     const raw = input.value.trim();
-    if (raw === "") {
-      if (obligatorio) {
-        input.classList.add("invalid");
-        errores.push(`${nombre}: debes ingresar la nota (0 a ${NOTA_MAX}).`);
-      }
-      return null;
-    }
+    if (raw === "") return null;
     const n = Number(raw);
     if (!Number.isFinite(n) || n < 0 || n > NOTA_MAX) {
       input.classList.add("invalid");
@@ -4314,7 +4445,7 @@ function leerEvaluacionDelFormulario() {
   const final = validar($("#nota-final"), "Examen final");
   const practicas = $$(".practica-row", $("#practicas-list")).map((row, i) => {
     const titulo = $(".practica-titulo", row).value.trim() || `Práctica ${i + 1}`;
-    return { id: row.dataset.id || uuid(), titulo, nota: validar($(".practica-nota", row), titulo, true) };
+    return { id: row.dataset.id || uuid(), titulo, nota: validar($(".practica-nota", row), titulo) };
   });
 
   return { evaluacion: { parcial, final, practicas }, errores };
@@ -4370,6 +4501,7 @@ function actualizarResumenNotas() {
 async function openNotasModal(id) {
   const curso = await db.cursos.get(id);
   if (!curso) return;
+  recordarReciente(curso.id, curso.nombre, "Curso", "cursos");
   const ev = curso.evaluacion || evaluacionVacia();
 
   $("#notas-curso-id").value = id;
@@ -4395,12 +4527,8 @@ function agregarPractica() {
   const empty = $(".practicas-empty", list);
   if (empty) empty.remove();
   const idx = $$(".practica-row", list).length;
-  list.insertAdjacentHTML("beforeend", practicaRowHTML({ id: uuid(), titulo: `Práctica ${idx + 1}`, nota: "00" }, idx));
-  const inp = $(".practica-nota", list.lastElementChild);
-  if (inp) {
-    inp.focus();
-    inp.select();
-  }
+  list.insertAdjacentHTML("beforeend", practicaRowHTML({ id: uuid(), titulo: `Práctica ${idx + 1}` }, idx));
+  $(".practica-nota", list.lastElementChild)?.focus();
   actualizarResumenNotas();
 }
 
@@ -4430,7 +4558,7 @@ async function guardarNotas(e) {
    y solo se guarda si esa sesión es en un aula distinta a la habitual.
    ===================================================================== */
 async function populateClassCursoSelect(selectedId) {
-  const { list } = await cargarCursos();
+  const list = await cursosElegibles(selectedId);
   const sel = $("#class-curso");
   sel.innerHTML =
     `<option value="" disabled ${selectedId ? "" : "selected"}>Elige un curso…</option>` +
@@ -4446,7 +4574,7 @@ async function actualizarPreviewCursoClase() {
   if (!curso) {
     el.classList.add("hidden");
     el.innerHTML = "";
-    $("#class-aula").placeholder = "Aula habitual del curso";
+    $("#class-aula").placeholder = "Ej.: Lab B";
     return;
   }
 
@@ -4458,7 +4586,7 @@ async function actualizarPreviewCursoClase() {
       <span>${escapeHtml(detalle)}</span>
     </span>`;
   el.classList.remove("hidden");
-  $("#class-aula").placeholder = curso.aula ? `Habitual: ${curso.aula}` : "Ej: Aula 204, Lab B (opcional)";
+  $("#class-aula").placeholder = curso.aula ? `Ej.: Lab B (habitual: ${curso.aula})` : "Ej.: Aula 204 o Lab B";
 }
 
 
@@ -4481,12 +4609,7 @@ function init12HourSelectors() {
   selIniH.innerHTML = hoursHtml;
   selFinH.innerHTML = hoursHtml;
 
-  const minOpts = [];
-  for (let m = 0; m < 60; m += 5) {
-    const val = pad2(m);
-    minOpts.push(`<option value="${val}">${val}</option>`);
-  }
-  const minHtml = minOpts.join("");
+  const minHtml = opcionesMinutos();
   selIniM.innerHTML = minHtml;
   selFinM.innerHTML = minHtml;
 
@@ -4531,15 +4654,15 @@ function actualizarSelector12hDesde24(prefix, hora24Str) {
   if (h12 === 0) h12 = 12;
   const h12Str = pad2(h12);
 
-  const mRedondeado = Math.min(55, Math.round(m / 5) * 5);
-  const mStr = pad2(mRedondeado);
+  const mStr = pad2(m);
+  mSel.innerHTML = opcionesMinutos(m);
 
   hSel.value = h12Str;
   mSel.value = mStr;
   ampmBtn.textContent = ampm;
+  ampmBtn.classList.toggle("is-pm", ampm === "PM");
 
-  const formatted24 = `${pad2(h)}:${pad2(mRedondeado)}`;
-  if (hiddenInput) hiddenInput.value = formatted24;
+  if (hiddenInput) hiddenInput.value = `${pad2(h)}:${mStr}`;
   if (hintEl) hintEl.textContent = `${h12Str}:${mStr} ${ampm}`;
 }
 
@@ -4559,8 +4682,18 @@ function sincronizar24hDesde12(prefix) {
   if (ampm === "PM") h24 += 12;
   const hora24 = `${pad2(h24)}:${pad2(m)}`;
 
+  ampmBtn.classList.toggle("is-pm", ampm === "PM");
   if (hiddenInput) hiddenInput.value = hora24;
   if (hintEl) hintEl.textContent = `${pad2(h12)}:${pad2(m)} ${ampm}`;
+}
+
+// De 5 en 5, más el 59 y el minuto ya guardado: una hora existente no se redondea al editarla.
+function opcionesMinutos(actual) {
+  const minutos = new Set([...Array.from({ length: 12 }, (_, i) => i * 5), 59]);
+  if (Number.isInteger(actual) && actual >= 0 && actual < 60) minutos.add(actual);
+  return [...minutos].sort((a, b) => a - b)
+    .map((m) => `<option value="${pad2(m)}">${pad2(m)}</option>`)
+    .join("");
 }
 
 function getSelectedDays() {
@@ -4797,10 +4930,11 @@ function closeClassModal() {
    11. MODAL: AGREGAR / EDITAR TAREA
    ===================================================================== */
 async function populateTaskSubjectSelect(currentCursoId) {
-  const { list } = await cargarCursos();
+  const list = await cursosElegibles(currentCursoId);
   const sel = $("#task-curso");
   sel.innerHTML = `<option value="">General / Otra</option>` +
-    list.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === currentCursoId ? "selected" : ""}>${escapeHtml(c.nombre)}</option>`).join("");
+    list.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)}</option>`).join("");
+  sel.value = currentCursoId || ""; // unu-select conserva la elección anterior si no se fija
 }
 
 function openNewTaskModal(defaultCursoId) {
@@ -4824,6 +4958,7 @@ function openNewTaskModal(defaultCursoId) {
   $("#task-form-error").classList.add("hidden");
   $("#btn-delete-task").classList.add("hidden");
 
+  $("#task-curso").value = ""; // nunca mostrar el curso de la tarea anterior mientras carga la lista
   populateTaskSubjectSelect(defaultCursoId || "");
   openModalSpring("#modal-task-backdrop");
   $("#task-titulo").focus();
@@ -4832,6 +4967,7 @@ function openNewTaskModal(defaultCursoId) {
 async function openEditTaskModal(id) {
   const t = await db.tareas.get(id);
   if (!t) return;
+  recordarReciente(t.id, t.titulo, "Tarea", "tareas");
 
   $("#modal-task-title").textContent = "Editar Tarea";
   $("#task-id").value = t.id;
@@ -4866,39 +5002,16 @@ function setImportanceStars(val) {
 /* =====================================================================
    12. VISTA: AJUSTES, COMPARTIR & BACKUPS
    ===================================================================== */
-function renderAjustes() {
-  cargarAjustesUI();
-  if (navigator.storage && navigator.storage.persisted) {
-    navigator.storage.persisted().then(persisted => {
-      const dot = $("#db-indicator-dot");
-      const text = $("#db-indicator-text");
-      if (persisted) {
-        dot.className = "db-indicator ok";
-        text.textContent = "Tus datos están protegidos y guardados en tu teléfono";
-      } else {
-        dot.className = "db-indicator";
-        dot.style.background = "var(--status-warning)";
-        text.textContent = "Guardado local activo en tu teléfono";
-      }
-    });
-  }
-}
-
-async function getAjuste(clave, fallback) {
-  try {
-    const entry = await db.ajustes.get(clave);
-    return entry !== undefined ? entry.valor : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-async function setAjuste(clave, valor) {
-  try {
-    await db.ajustes.put({ clave, valor });
-  } catch (err) {
-    console.warn("Error guardando ajuste:", clave, err);
-  }
+function actualizarIndicadorAlmacenamiento() {
+  if (!navigator.storage?.persisted) return;
+  navigator.storage.persisted().then((persisted) => {
+    const dot = $("#db-indicator-dot");
+    const text = $("#db-indicator-text");
+    if (!dot || !text) return;
+    dot.className = persisted ? "db-indicator ok" : "db-indicator";
+    dot.style.background = persisted ? "" : "var(--status-warning)";
+    text.textContent = persisted ? "Tus datos están protegidos y guardados en tu teléfono" : "Guardado local activo en tu teléfono";
+  });
 }
 
 async function cargarAjustesUI() {
@@ -4969,10 +5082,7 @@ function configurarSelectorAjuste12h(prefix, hiddenInputId, badgeId) {
     const hours = [];
     for (let h = 1; h <= 12; h++) hours.push(`<option value="${pad2(h)}">${pad2(h)}</option>`);
     hSel.innerHTML = hours.join("");
-
-    const mins = [];
-    for (let m = 0; m < 60; m += 5) mins.push(`<option value="${pad2(m)}">${pad2(m)}</option>`);
-    mSel.innerHTML = mins.join("");
+    mSel.innerHTML = opcionesMinutos();
   }
 
   const syncToHidden = () => {
@@ -5012,16 +5122,15 @@ function fijarHora12EnAjuste(prefix, hiddenInputId, badgeId, hora24Str) {
   let h12 = h % 12;
   if (h12 === 0) h12 = 12;
   const h12Str = pad2(h12);
-  const mRedondeado = Math.min(55, Math.round(m / 5) * 5);
-  const mStr = pad2(mRedondeado);
+  const mStr = pad2(m);
+  mSel.innerHTML = opcionesMinutos(m);
 
   hSel.value = h12Str;
   mSel.value = mStr;
   ampmBtn.textContent = ampm;
   ampmBtn.classList.toggle("is-pm", ampm === "PM");
 
-  const formatted24 = `${pad2(h)}:${pad2(mRedondeado)}`;
-  hiddenInput.value = formatted24;
+  hiddenInput.value = `${pad2(h)}:${mStr}`;
   if (badgeEl) badgeEl.textContent = `${h12Str}:${mStr} ${ampm}`;
 }
 
@@ -5051,9 +5160,12 @@ async function guardarAjustesUI() {
     huecos_min: parseInt(getVal("#ajuste-huecos-min", "30"), 10) || 30
   };
 
-  const clean = typeof sanitizarAjustes === "function" ? sanitizarAjustes(updates) : updates;
+  // Se fusiona con lo guardado: lo que este formulario no edita (inicio y fin de ciclo) no se borra.
+  const actuales = Object.fromEntries((await db.ajustes.toArray()).map((a) => [a.clave, a.valor]));
+  const todo = { ...actuales, ...updates };
+  const clean = typeof sanitizarAjustes === "function" ? sanitizarAjustes(todo) : todo;
   for (const [clave, valor] of Object.entries(clean)) {
-    await db.ajustes.put({ clave, valor });
+    if (JSON.stringify(actuales[clave]) !== JSON.stringify(valor)) await db.ajustes.put({ clave, valor });
   }
 
   triggerSaveButtonFeedback("#btn-save-ajustes");
@@ -5114,6 +5226,7 @@ function actualizarBannerPermisoNotifHoy(tieneHorario) {
 }
 
 async function renderAjustes() {
+  actualizarIndicadorAlmacenamiento();
   await cargarAjustesUI();
   await renderAjustesExcepciones();
   await actualizarEstadoNotificacionesUI();
@@ -5141,10 +5254,10 @@ async function renderAjustesExcepciones() {
         <div class="exception-item-details">
           <strong>${tipoLabel}: ${escapeHtml(ex.motivo || "Sin motivo")}</strong>
           <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">
-            ${ex.fecha} · <span>${escapeHtml(cursoNombre)}</span>
+            ${escapeHtml(fechaDMY(ex.fecha))} · <span>${escapeHtml(cursoNombre)}</span>
           </div>
         </div>
-        <button type="button" class="btn-danger btn-sm" data-action="delete-excepcion" data-id="${ex.id}" style="padding:4px 8px;font-size:11px;">Eliminar</button>
+        <button type="button" class="btn-danger btn-sm" data-action="delete-excepcion" data-id="${escapeHtml(ex.id)}" style="padding:4px 8px;font-size:11px;">Eliminar</button>
       </div>
     `;
   }).join("");
@@ -5165,7 +5278,7 @@ async function renderAjustesExcepciones() {
 }
 
 async function openModalExcepcion(opts = {}) {
-  const cursos = await db.cursos.toArray();
+  const cursos = await cursosElegibles(opts.cursoId);
   const selCurso = $("#excepcion-curso");
   selCurso.innerHTML = `<option value="">Aplica a todas las clases</option>` +
     cursos.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)}</option>`).join("");
@@ -5193,6 +5306,11 @@ async function guardarExcepcion() {
     showToast("Fecha y motivo son obligatorios.", true);
     return;
   }
+  // Una cancelación sin curso no cancelaría nada; para todo el día está «Feriado».
+  if (tipo === "cancelada" && !curso_id) {
+    showToast("Elige el curso cancelado, o usa «Feriado» para todo el día.", true);
+    return;
+  }
 
   const id = `ex_${Date.now()}`;
   await db.excepciones.put({
@@ -5207,7 +5325,7 @@ async function guardarExcepcion() {
   showToast(tipo === "feriado" ? "Feriado registrado." : "Cancelación registrada.");
   if (typeof reprogramarTodo === "function") reprogramarTodo();
   renderAjustesExcepciones();
-  if ($("#view-hoy").classList.contains("active")) renderHoy();
+  await refrescarVistaActual();
 }
 
 async function openAsistenciaModal(cursoId) {
@@ -5251,9 +5369,9 @@ async function openAsistenciaModal(cursoId) {
 
   $("#asist-modal-title").textContent = `Asistencia: ${c.nombre}`;
   $("#asist-ciclo-rango").textContent = cicloActivo
-    ? `Ciclo: ${cicloActivo.nombre} (${fechaIni} al ${fechaFin})`
+    ? `Ciclo: ${cicloActivo.nombre} (${fechaDMY(fechaIni)} al ${fechaDMY(fechaFin)})`
     : (cfg.ciclo_inicio && cfg.ciclo_fin
-      ? `Ciclo: ${cfg.ciclo_inicio} al ${cfg.ciclo_fin}`
+      ? `Ciclo: ${fechaDMY(cfg.ciclo_inicio)} al ${fechaDMY(cfg.ciclo_fin)}`
       : "Ciclo: Configura inicio y fin en Ciclo Académico");
   $("#asist-total-sesiones").textContent = res.totalSesiones;
   $("#asist-faltas-registradas").textContent = `${res.faltas} (${res.justificadas || 0} justif.)`;
@@ -5288,7 +5406,7 @@ async function openAsistenciaModal(cursoId) {
   } else {
     const hoyStr = formatFechaISO(new Date());
     listEl.innerHTML = sesiones.map(s => {
-      const asist = asistencias.find(a => (s.claseId && a.clase_id === s.claseId && a.fecha === s.fecha) || a.fecha === s.fecha);
+      const asist = marcaDeSesion(asistencias, cursoId, s.claseId, s.fecha);
       let est = "pendiente";
       let esPorDefecto = false;
       if (asist) {
@@ -5320,7 +5438,7 @@ async function openAsistenciaModal(cursoId) {
         <div class="asist-session-row">
           <div class="asist-session-info">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong>${s.fecha}</strong>
+              <strong>${escapeHtml(fechaDMY(s.fecha))}</strong>
               <span style="color:var(--text-secondary);font-size:11.5px;">${diaNombre}${rangoHora}</span>
               ${badgeHtml}
             </div>
@@ -5328,9 +5446,9 @@ async function openAsistenciaModal(cursoId) {
           </div>
           <div class="asist-session-actions" style="display:flex;gap:4px;flex-shrink:0;">
             ${s.cancelada ? `<span style="font-size:11.5px;color:var(--text-tertiary);font-weight:500;">${s.feriado ? "Feriado" : "Cancelada"}</span>` : `
-              <button type="button" class="asist-pill-btn ${est === "presente" ? "active-presente" : ""}" data-action="set-asist" data-curso-id="${cursoId}" data-clase-id="${s.claseId || ""}" data-fecha="${s.fecha}" data-estado="presente" title="Marcar como presente">${ICONS.check} <span>Presente</span></button>
-              <button type="button" class="asist-pill-btn ${est === "falta" ? "active-falta" : ""}" data-action="set-asist" data-curso-id="${cursoId}" data-clase-id="${s.claseId || ""}" data-fecha="${s.fecha}" data-estado="falta" title="Marcar como inasistencia">${ICONS.x} <span>Falta</span></button>
-              <button type="button" class="asist-pill-btn ${est === "justificada" ? "active-justificada" : ""}" data-action="set-asist" data-curso-id="${cursoId}" data-clase-id="${s.claseId || ""}" data-fecha="${s.fecha}" data-estado="justificada" title="Marcar como falta justificada">${ICONS.message} <span>Justif.</span></button>
+              <button type="button" class="asist-pill-btn ${est === "presente" ? "active-presente" : ""}" data-action="set-asist" data-curso-id="${escapeHtml(cursoId)}" data-clase-id="${escapeHtml(s.claseId || "")}" data-fecha="${escapeHtml(s.fecha)}" data-estado="presente" title="Marcar como presente">${ICONS.check} <span>Presente</span></button>
+              <button type="button" class="asist-pill-btn ${est === "falta" ? "active-falta" : ""}" data-action="set-asist" data-curso-id="${escapeHtml(cursoId)}" data-clase-id="${escapeHtml(s.claseId || "")}" data-fecha="${escapeHtml(s.fecha)}" data-estado="falta" title="Marcar como inasistencia">${ICONS.x} <span>Falta</span></button>
+              <button type="button" class="asist-pill-btn ${est === "justificada" ? "active-justificada" : ""}" data-action="set-asist" data-curso-id="${escapeHtml(cursoId)}" data-clase-id="${escapeHtml(s.claseId || "")}" data-fecha="${escapeHtml(s.fecha)}" data-estado="justificada" title="Marcar como falta justificada">${ICONS.message} <span>Justif.</span></button>
             `}
           </div>
         </div>
@@ -5346,20 +5464,11 @@ async function openAsistenciaModal(cursoId) {
           showToast("No puedes registrar asistencia para una fecha futura.", true);
           return;
         }
-        const curAsist = asistencias.find(a => (claseId && a.clase_id === claseId && a.fecha === f) || a.fecha === f);
+        const curAsist = marcaDeSesion(asistencias, cursoId, claseId, f);
         if (curAsist && curAsist.estado === nuevo) {
-          if (curAsist.id) {
-            await db.asistencia.delete(curAsist.id);
-          }
-          await db.asistencia.where("fecha").equals(f).and(a => a.curso_id === cursoId).delete();
+          await db.asistencia.delete(curAsist.id); // solo esta sesión
         } else {
-          await db.asistencia.put({
-            id: curAsist?.id || (claseId ? `${cursoId}_${claseId}_${f}` : `${cursoId}_${f}`),
-            curso_id: cursoId,
-            clase_id: claseId,
-            fecha: f,
-            estado: nuevo
-          });
+          await guardarAsistencia(asistencias, cursoId, claseId, f, nuevo);
         }
         if (typeof reprogramarTodo === "function") reprogramarTodo();
         await openAsistenciaModal(cursoId);
@@ -5376,14 +5485,14 @@ function closeAsistenciaModal() {
   closeModalSpring("#modal-asistencia-backdrop");
 }
 
-async function openModalEvento(eventoId = null, defaultCursoId = null) {
-  const cursos = await db.cursos.toArray();
+async function openModalEvento(eventoId = null, defaultCursoId = null, defaultFecha = null) {
+  const ev = eventoId ? await db.eventos.get(eventoId) : null;
+  if (eventoId && !ev) return;
+  const cursos = await cursosElegibles(ev ? ev.curso_id : defaultCursoId);
   const sel = $("#evento-curso");
   sel.innerHTML = cursos.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)}</option>`).join("");
 
-  if (eventoId) {
-    const ev = await db.eventos.get(eventoId);
-    if (!ev) return;
+  if (ev) {
     $("#evento-id").value = ev.id;
     $("#evento-titulo").value = ev.titulo || "";
     $("#evento-tipo").value = ev.tipo || "parcial";
@@ -5399,7 +5508,7 @@ async function openModalEvento(eventoId = null, defaultCursoId = null) {
     $("#evento-titulo").value = "";
     $("#evento-tipo").value = "parcial";
     if (defaultCursoId) sel.value = defaultCursoId;
-    $("#evento-fecha").value = formatFechaISO(new Date());
+    $("#evento-fecha").value = defaultFecha || formatFechaISO(new Date());
     $("#evento-hora").value = "";
     $("#evento-aula").value = "";
     $("#evento-notas").value = "";
@@ -5444,6 +5553,7 @@ async function guardarEvento() {
   closeModalEvento();
   showToast("Evento académico guardado.");
   if (typeof reprogramarTodo === "function") reprogramarTodo();
+  await refrescarVistaActual();
 }
 
 async function eliminarEvento() {
@@ -5455,6 +5565,7 @@ async function eliminarEvento() {
   closeModalEvento();
   showToast("Evento académico eliminado.");
   if (typeof reprogramarTodo === "function") reprogramarTodo();
+  await refrescarVistaActual();
 }
 
 
@@ -5584,112 +5695,15 @@ async function descargarOCompartirJson(payloadObj, nombreArchivo, toastExito = "
   }
 }
 
-async function exportScheduleForFriends() {
-  const [{ list: cursos, map: cursosMap }, classes] = await Promise.all([
-    cargarCursos(),
-    db.clases.toArray()
-  ]);
-
-  if (classes.length === 0 && cursos.length === 0) {
-    showToast("No hay cursos ni horario para compartir.", true);
-    return;
-  }
-
-  // Exporta cursos sin las notas personales + sesiones enriquecidas en formato 12h AM/PM y colores pasteles
-  const exportPayload = {
-    tipo: "unumbral-horario-compartido",
-    version: 2,
-    fecha_creacion: new Date().toISOString(),
-    cursos: cursos.map(c => ({
-      nombre: c.nombre,
-      profesor: c.profesor || "",
-      aula: c.aula || "",
-      color: normalizarColorPastel(c.color || COLOR_CURSO_DEFECTO),
-      notas: c.notas || ""
-    })),
-    clases: classes.map(c => {
-      const cur = cursosMap[c.curso_id];
-      return {
-        materia: cur ? cur.nombre : "Curso",
-        dia_semana: c.dia_semana,
-        hora_inicio: formatTime12(c.hora_inicio),
-        hora_fin: formatTime12(c.hora_fin),
-        aula: c.aula || (cur && cur.aula) || "",
-        profesor: (cur && cur.profesor) || "",
-        color: normalizarColorPastel((cur && cur.color) || COLOR_CURSO_DEFECTO),
-        notas: (cur && cur.notas) || ""
-      };
-    })
-  };
-
-  const nombreArchivo = `UNUmbral_Horario_${new Date().toISOString().slice(0, 10)}.json`;
-  await descargarOCompartirJson(exportPayload, nombreArchivo, "Archivo de horario exportado.");
-}
-
-async function importScheduleFromFriends(file) {
-  if (!file) return;
-  try {
-    const text = await file.text();
-    const data = limpiarImportado(JSON.parse(text));
-
-    if (!data || (!Array.isArray(data.clases) && !Array.isArray(data.cursos))) {
-      throw new Error("El archivo no tiene el formato de horario compatible.");
-    }
-
-    const totalClases = Array.isArray(data.clases) ? data.clases.length : 0;
-    const confirm = await confirmDialog(
-      "Importar Horario",
-      `Se incorporarán los cursos y ${totalClases} sesiones al horario. ¿Deseas continuar?`
-    );
-    if (!confirm) return;
-
-    const existentes = await db.cursos.toArray();
-    const clasesExistentes = await db.clases.toArray();
-    const cicloActivo = await obtenerCicloActivo();
-    const r = convertirFormatoPlano(data.clases || [], [], existentes, data.cursos || [], cicloActivo?.id);
-
-    const firmasExistentes = new Set(clasesExistentes.map(c =>
-      `${c.curso_id}|${c.dia_semana}|${to24Hour(c.hora_inicio)}|${to24Hour(c.hora_fin)}`
-    ));
-
-    const clasesParaInsertar = [];
-    for (const c of r.clases) {
-      const sig = `${c.curso_id}|${c.dia_semana}|${to24Hour(c.hora_inicio)}|${to24Hour(c.hora_fin)}`;
-      if (!firmasExistentes.has(sig)) {
-        firmasExistentes.add(sig);
-        clasesParaInsertar.push({ ...c, id: uuid() });
-      }
-    }
-
-    await db.transaction("rw", db.cursos, db.clases, async () => {
-      if (r.cursosNuevos.length) await db.cursos.bulkPut(r.cursosNuevos);
-      if (clasesParaInsertar.length) await db.clases.bulkPut(clasesParaInsertar);
-    });
-
-    await limpiarCursosResidualesNumericos();
-    await deduplicarClasesEnBd();
-
-    showToast(`Horario importado (${r.cursosNuevos.length} cursos nuevos, ${clasesParaInsertar.length} clases agregadas).`);
-    switchTab("view-horario");
-  } catch (err) {
-    console.error(err);
-    showToast("Error al importar el archivo: " + err.message, true);
-  }
-}
-
 /* =====================================================================
    12.5 COMPARTIR E IMPORTAR HORARIO POR QR OFFLINE (FASE 7)
    ===================================================================== */
 let qrPartesActuales = [];
 let qrParteIndiceActual = 0;
 let partesQrAcumuladas = [];
-let qrScannerStream = null;
 
 async function openModalQrSchedule() {
-  const [cursosRaw, clasesRaw] = await Promise.all([
-    db.cursos.toArray(),
-    db.clases.toArray()
-  ]);
+  const { cursos: cursosRaw, clases: clasesRaw, ciclo: cicloActivo } = await obtenerDatosCiclo();
   if (cursosRaw.length === 0 && clasesRaw.length === 0) {
     showToast("No tienes cursos ni clases para compartir por QR.", true);
     return;
@@ -5727,15 +5741,6 @@ async function openModalQrSchedule() {
     clasesUnicas.push({ ...k, curso_id: cid });
   }
 
-  const cicloActivo = await obtenerCicloActivo();
-
-  // Incluir cursos del ciclo activo (o todos si no tienen ciclo asignado)
-  const cursosParaCompartir = cicloActivo
-    ? (cursosUnicos.some(c => c.ciclo_id === cicloActivo.id)
-        ? cursosUnicos.filter(c => !c.ciclo_id || c.ciclo_id === cicloActivo.id)
-        : cursosUnicos)
-    : cursosUnicos;
-
   // QR unificado: ciclo académico con todos los datos de cada curso y el horario completo del ciclo (todo junto)
   const horarioCompartido = {
     tipo: "unumbral-horario-compartido",
@@ -5746,7 +5751,7 @@ async function openModalQrSchedule() {
       fecha_inicio: cicloActivo.fecha_inicio,
       fecha_fin: cicloActivo.fecha_fin
     } : null,
-    cursos: cursosParaCompartir.map(c => ({
+    cursos: cursosUnicos.map(c => ({
       id: c.id,
       nombre: c.nombre,
       color: c.color,
@@ -5756,8 +5761,7 @@ async function openModalQrSchedule() {
       ciclo_curso: c.ciclo_curso || "",
       tipo_condicion: c.tipo_condicion || "obligatorio",
       grupo_seccion: c.grupo_seccion || "",
-      notas: c.notas || "",
-      evaluacion: c.evaluacion || null
+      notas: c.notas || ""
     })),
     clases: clasesUnicas.map(k => ({
       curso_id: mapaIdANombre.get(k.curso_id) || "",
@@ -5769,16 +5773,15 @@ async function openModalQrSchedule() {
   };
 
   try {
-    // Código QR unificado (hasta 4000 caracteres, sin dividir en partes)
-    qrPartesActuales = (typeof comprimirHorarioParaQr === "function" ? comprimirHorarioParaQr : window.comprimirHorarioParaQr)(horarioCompartido, 4000);
+    qrPartesActuales = (typeof comprimirHorarioParaQr === "function" ? comprimirHorarioParaQr : window.comprimirHorarioParaQr)(horarioCompartido);
   } catch (err) {
     showToast("Error generando código QR: " + err.message, true);
     return;
   }
 
   qrParteIndiceActual = 0;
-  horarioCompartidoActual = horarioCompartido;
   renderQrResumenCompartir(horarioCompartido);
+  dibujarQrActual();
 
   const multiControls = $("#qr-multipart-controls");
   if (multiControls) {
@@ -5798,8 +5801,6 @@ function closeModalQrSchedule() {
   closeModalSpring("#modal-qr-schedule-backdrop");
 }
 
-let horarioCompartidoActual = null;
-
 function renderQrResumenCompartir(horario) {
   const container = $("#qr-display-container");
   if (!container || !horario) return;
@@ -5813,7 +5814,7 @@ function renderQrResumenCompartir(horario) {
   let cicloHtml = "";
   if (horario.ciclo && horario.ciclo.nombre) {
     const rangoFechas = (horario.ciclo.fecha_inicio && horario.ciclo.fecha_fin)
-      ? `${horario.ciclo.fecha_inicio} al ${horario.ciclo.fecha_fin}`
+      ? `${fechaDMY(horario.ciclo.fecha_inicio)} al ${fechaDMY(horario.ciclo.fecha_fin)}`
       : "";
     cicloHtml = `
       <div style="background:var(--surface-subtle, rgba(0,0,0,0.03)); border:1px solid var(--border-hairline); border-radius:var(--radius-md); padding:10px 14px; margin-bottom:10px; text-align:left;">
@@ -5856,10 +5857,10 @@ function renderQrResumenCompartir(horario) {
       : `<span style="font-size:11px; color:var(--text-secondary); font-style:italic;">Sin sesiones semanales asignadas</span>`;
 
     return `
-      <div style="background:var(--surface); border:1px solid var(--border-hairline); border-left:4px solid ${color}; border-radius:var(--radius-md); padding:10px 12px; margin-bottom:8px; text-align:left;">
+      <div style="background:var(--surface); border:1px solid var(--border-hairline); border-radius:var(--radius-md); padding:10px 12px; margin-bottom:8px; text-align:left;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
           <div style="font-size:13.5px; font-weight:700; color:var(--text-primary); line-height:1.25;">
-            ${escapeHtml(c.nombre)}
+            ${puntoCursoHtml(color)}${escapeHtml(c.nombre)}
           </div>
           ${c.creditos ? `<span style="font-size:10.5px; font-weight:700; color:var(--text-secondary); white-space:nowrap; background:var(--surface-subtle, rgba(0,0,0,0.04)); padding:1px 6px; border-radius:4px;">${c.creditos} CR</span>` : ""}
         </div>
@@ -5881,7 +5882,7 @@ function renderQrResumenCompartir(horario) {
     `;
   }).join("");
 
-  container.style.cssText = "width:100%; max-height:50vh; overflow-y:auto; padding:4px 2px; text-align:left;";
+  container.style.cssText = "width:100%; padding:4px 2px; text-align:left;";
   container.innerHTML = `
     <div style="margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
       <span style="font-size:12px; font-weight:700; color:var(--text-secondary);">Contenido del paquete QR:</span>
@@ -5894,24 +5895,48 @@ function renderQrResumenCompartir(horario) {
   `;
 }
 
-function renderQrEnDisplay(textoQr) {
-  if (horarioCompartidoActual) {
-    renderQrResumenCompartir(horarioCompartidoActual);
-  }
+function cambiarParteQr(paso) {
+  if (qrPartesActuales.length <= 1) return;
+  qrParteIndiceActual = (qrParteIndiceActual + paso + qrPartesActuales.length) % qrPartesActuales.length;
+  const indicator = $("#qr-part-indicator");
+  if (indicator) indicator.textContent = `Parte ${qrParteIndiceActual + 1} de ${qrPartesActuales.length}`;
+  dibujarQrActual();
 }
 
 function mostrarSiguienteParteQr() {
-  if (qrPartesActuales.length <= 1) return;
-  qrParteIndiceActual = (qrParteIndiceActual + 1) % qrPartesActuales.length;
-  const indicator = $("#qr-part-indicator");
-  if (indicator) indicator.textContent = `Parte ${qrParteIndiceActual + 1} de ${qrPartesActuales.length}`;
+  cambiarParteQr(1);
 }
 
 function mostrarAnteriorParteQr() {
-  if (qrPartesActuales.length <= 1) return;
-  qrParteIndiceActual = (qrParteIndiceActual - 1 + qrPartesActuales.length) % qrPartesActuales.length;
-  const indicator = $("#qr-part-indicator");
-  if (indicator) indicator.textContent = `Parte ${qrParteIndiceActual + 1} de ${qrPartesActuales.length}`;
+  cambiarParteQr(-1);
+}
+
+/** Pinta en el canvas del modal la parte actual: es la que se ve y la que se guarda como PNG. */
+function dibujarQrActual() {
+  const canvas = $("#qr-export-canvas");
+  const textoActual = qrPartesActuales[qrParteIndiceActual];
+  if (!canvas || !textoActual || typeof qrcode !== "function") return null;
+  const qr = qrcode(0, "L");
+  qr.addData(textoActual);
+  qr.make();
+  const count = qr.getModuleCount();
+  const cellSize = 10;
+  const margin = 32;
+  canvas.width = count * cellSize + margin * 2;
+  canvas.height = canvas.width;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#000000";
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (qr.isDark(r, c)) {
+        ctx.fillRect(margin + c * cellSize, margin + r * cellSize, cellSize, cellSize);
+      }
+    }
+  }
+  incrustarFirmaQrEnCanvas(ctx, canvas.width, textoActual);
+  return canvas;
 }
 
 function incrustarFirmaQrEnCanvas(ctx, width, textoQr) {
@@ -5979,33 +6004,11 @@ function extraerFirmaQrDeImagen(img) {
 
 function descargarQrPng() {
   if (!qrPartesActuales || qrPartesActuales.length === 0) return;
-  const canvas = $("#qr-export-canvas");
-  if (!canvas || typeof qrcode !== "function") return;
 
   try {
-    const textoActual = qrPartesActuales[qrParteIndiceActual];
-    const qr = qrcode(0, "L");
-    qr.addData(textoActual);
-    qr.make();
-    const count = qr.getModuleCount();
-    const cellSize = 10;
-    const margin = 32;
-    canvas.width = count * cellSize + margin * 2;
-    canvas.height = count * cellSize + margin * 2;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#000000";
-    for (let r = 0; r < count; r++) {
-      for (let c = 0; c < count; c++) {
-        if (qr.isDark(r, c)) {
-          ctx.fillRect(margin + c * cellSize, margin + r * cellSize, cellSize, cellSize);
-        }
-      }
-    }
-    incrustarFirmaQrEnCanvas(ctx, canvas.width, textoActual);
-
-    const fileName = `UNUmbral_Horario_QR_${new Date().toISOString().slice(0, 10)}.png`;
+    const canvas = dibujarQrActual();
+    if (!canvas) return;
+    const fileName = `UNUmbral_Horario_QR_${formatFechaISO()}.png`;
     const dataUrl = canvas.toDataURL("image/png");
 
     // 1. Si estamos en el APK Android con nuestro puente nativo MediaStore, guardar directo en Galería
@@ -6055,6 +6058,25 @@ function cargarImagenDesdeArchivo(file) {
     reader.onerror = (e) => reject(e);
     reader.readAsDataURL(file);
   });
+}
+
+let cargaJsQr = null;
+
+// El lector de QR pesa 250 KB: se descarga solo cuando hace falta leer una imagen.
+function cargarJsQr() {
+  if (typeof window.jsQR === "function") return Promise.resolve();
+  cargaJsQr = cargaJsQr || new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "lib/jsqr.min.js";
+    script.onload = resolve;
+    script.onerror = () => {
+      cargaJsQr = null;
+      script.remove();
+      reject(new Error("No se pudo cargar el lector de QR."));
+    };
+    document.head.appendChild(script);
+  });
+  return cargaJsQr;
 }
 
 function intentarJsQrEnRegion(img, sx, sy, sw, sh, targetMaxDim, binarizeThreshold = null) {
@@ -6115,6 +6137,8 @@ async function procesarArchivoImagenQr(file) {
       }
     }
 
+    await cargarJsQr();
+
     // 2. Intentar jsQR en imagen completa a distintas escalas (normal y binarizada)
     for (const dim of [800, 1200, 550, 1600]) {
       const res = intentarJsQrEnRegion(img, 0, 0, iw, ih, dim, null) ||
@@ -6164,7 +6188,14 @@ async function procesarTextoQrEscaneado(rawText) {
 
   if (res.esMultiparte) {
     partesQrAcumuladas.push(res);
-    const ensamble = (typeof ensamblarQrMultiparte === "function" ? ensamblarQrMultiparte : window.ensamblarQrMultiparte)(partesQrAcumuladas);
+    let ensamble;
+    try {
+      ensamble = (typeof ensamblarQrMultiparte === "function" ? ensamblarQrMultiparte : window.ensamblarQrMultiparte)(partesQrAcumuladas);
+    } catch (err) {
+      partesQrAcumuladas = [];
+      showToast("QR no compatible: " + err.message, true);
+      return;
+    }
     if (!ensamble.completo) {
       const msg = `Parte ${res.parte} de ${res.total} leída con éxito. Faltan partes: ${ensamble.faltantes.join(", ")}.`;
       showToast(msg);
@@ -6253,7 +6284,7 @@ async function ejecutarImportacionHorario(data) {
   const asistenciasParaInsertar = [];
   if (Array.isArray(data.asistencias) && data.asistencias.length > 0) {
     for (const a of data.asistencias) {
-      const realCurso = r.porId.get(String(a.curso_id));
+      const realCurso = r.porId?.get(String(a.curso_id));
       const targetCid = realCurso ? realCurso.id : a.curso_id;
       if (targetCid && a.fecha && a.estado) {
         asistenciasParaInsertar.push({
@@ -6309,16 +6340,29 @@ async function buildFullBackupPayload() {
     asistencia: asistencia || [],
     excepciones: excepciones || [],
     ajustes: ajustes || [],
-    malla_progreso: malla || []
+    malla_progreso: malla || [],
+    borrados: typeof UNUmbralCloudSync === "undefined" ? {} : UNUmbralCloudSync.leerBorrados()
   };
 }
 
-async function applyBackupPayload(data) {
+/** `remoto`: fusiona registro por registro (nube). Sin él (archivo elegido por el usuario) se integra todo. */
+async function applyBackupPayload(data, { remoto = false } = {}) {
   data = limpiarImportado(data);
-  if (data.theme === "dark" || data.theme === "light") {
+  // El tema es de este equipo: la sincronización no debe revertir el que se acaba de elegir.
+  if (!remoto && (data.theme === "dark" || data.theme === "light")) {
     applyTheme(data.theme);
   }
   await db.transaction("rw", [db.ciclos, db.cursos, db.clases, db.tareas, db.eventos, db.asistencia, db.excepciones, db.ajustes, db.malla_progreso], async () => {
+    let borrados = null;
+    if (remoto) {
+      const tablas = UNUmbralCloudSync.TABLAS;
+      const filas = await Promise.all(tablas.map((t) => db[t].toArray()));
+      const local = Object.fromEntries(tablas.map((t, i) => [t, filas[i]]));
+      const f = UNUmbralCloudSync.fusionarRespaldo(local, data, UNUmbralCloudSync.leerBorrados());
+      for (const t of tablas) if (f.eliminar[t].length) await db[t].bulkDelete(f.eliminar[t]);
+      data = { ...data, ...f.escribir };
+      borrados = f.borrados;
+    }
     if (Array.isArray(data.ciclos) && data.ciclos.length > 0) {
       await db.ciclos.bulkPut(data.ciclos);
     }
@@ -6347,12 +6391,13 @@ async function applyBackupPayload(data) {
     if (Array.isArray(data.malla_progreso) && data.malla_progreso.length) {
       await db.malla_progreso.bulkPut(data.malla_progreso);
     }
+    if (borrados) UNUmbralCloudSync.guardarBorrados(borrados);
   });
 }
 
 async function exportFullBackup() {
   const payload = await buildFullBackupPayload();
-  const nombreArchivo = `UNUmbral_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+  const nombreArchivo = `UNUmbral_Backup_${formatFechaISO()}.json`;
   await descargarOCompartirJson(payload, nombreArchivo, "Copia de seguridad generada.");
 }
 
@@ -6362,11 +6407,10 @@ async function exportFullICS() {
     return;
   }
   const fnICS = typeof generarICS === "function" ? generarICS : window.UNUmbralICS.generarICS;
-  const [cursos, clases, tareas, ciclo, ajustesList] = await Promise.all([
-    db.cursos.toArray(),
-    db.clases.toArray(),
+  const [{ cursos, clases, ciclo }, tareas, excepciones, ajustesList] = await Promise.all([
+    obtenerDatosCiclo(),
     db.tareas.toArray(),
-    obtenerCicloActivo(),
+    db.excepciones.toArray(),
     db.ajustes.toArray()
   ]);
   if (clases.length === 0 && tareas.length === 0) {
@@ -6375,16 +6419,17 @@ async function exportFullICS() {
   }
   const avisoAjuste = ajustesList.find(a => a.clave === "aviso_clase_min");
   const avisoMin = Array.isArray(avisoAjuste?.valor) && avisoAjuste.valor.length ? avisoAjuste.valor[0] : 30;
-  const icsText = fnICS({ cursos, clases, tareas, ciclo, avisoMinutos: avisoMin });
+  const icsText = fnICS({ cursos, clases, tareas, ciclo, excepciones, avisoMinutos: avisoMin });
   const blob = new Blob([icsText], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `UNUmbral_Horario_${new Date().toISOString().slice(0, 10)}.ics`;
+  a.download = `UNUmbral_Horario_${formatFechaISO()}.ics`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Revocar al instante cancela la descarga en algunos navegadores.
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
   showToast("Calendario .ics descargado (compatible con Google/Apple Calendar).");
 }
 
@@ -6417,7 +6462,33 @@ async function importFullBackup(file) {
 }
 
 let umbralCloudPushTimer = null;
-let isApplyingRemoteUmbral = false;
+let isApplyingRemoteUmbral = 0; // contador: puede haber dos fusiones solapadas
+const CLAVE_EJEMPLO = "unumbral_ejemplo_desde";
+
+/** El ejemplo autocargado no debe acabar en la nube: si sigue intacto en la primera sincronización, se retira. */
+async function retirarEjemploIntacto() {
+  let marca = 0;
+  try { marca = Number(localStorage.getItem(CLAVE_EJEMPLO)) || 0; } catch {}
+  if (!marca) return;
+  const tablas = [db.cursos, db.clases, db.tareas, db.eventos, db.asistencia];
+  const filas = (await Promise.all(tablas.map((t) => t.toArray()))).flat();
+  if (filas.every((r) => (r.updatedAt || 0) <= marca)) {
+    isApplyingRemoteUmbral++; // sin marcas de borrado: es un ejemplo, no un dato del usuario
+    try {
+      await db.transaction("rw", db.ciclos, db.cursos, db.clases, db.ajustes, async () => {
+        await db.cursos.clear();
+        await db.clases.clear();
+        await db.ciclos.clear();
+        await db.ajustes.bulkDelete(["ciclo_inicio", "ciclo_fin"]);
+      });
+    } finally {
+      isApplyingRemoteUmbral--;
+    }
+    await refrescarVistaActual();
+    showToast("Se quitó el horario de ejemplo para sincronizar tus datos.");
+  }
+  try { localStorage.removeItem(CLAVE_EJEMPLO); } catch {}
+}
 
 function refreshCloudBadgeUI(customLabel) {
   const pill = $("#btn-cloud-pill");
@@ -6476,15 +6547,13 @@ async function pushUmbralToCloud(manual = false) {
     return { ok: false, message: "Completa URL, Anon Key y código de espacio." };
   }
   if (!manual && !cfg.autoSync) return { ok: false, message: "Auto-sync desactivado." };
-  // Un equipo que nunca sincronizó trae primero lo de la nube: si no, su horario vacío la pisaría.
-  if (!UNUmbralCloudSync.getLastCloudSyncAt()) {
-    const remote = await pullUmbralFromCloud(false);
-    if (!remote.ok) {
-      refreshCloudBadgeUI("Sin subir");
-      const status = $("#sb-status-text");
-      if (status && manual) status.textContent = remote.message;
-      return remote;
-    }
+  // Siempre se fusiona lo remoto antes de subir: así un equipo atrasado no pisa cambios ni borrados ajenos.
+  const remote = await pullUmbralFromCloud(false);
+  if (!remote.ok) {
+    refreshCloudBadgeUI("Sin subir");
+    const status = $("#sb-status-text");
+    if (status && manual) status.textContent = remote.message;
+    return remote;
   }
   const payload = await buildFullBackupPayload();
   const res = await UNUmbralCloudSync.pushEcosystemScope("unumbral_backup", payload, Date.now());
@@ -6501,6 +6570,7 @@ async function pullUmbralFromCloud(force = false) {
     return { ok: false, message: "Configura Supabase primero." };
   }
   const res = await UNUmbralCloudSync.pullEcosystemScope("unumbral_backup");
+  if (res.ok && !UNUmbralCloudSync.getLastCloudSyncAt()) await retirarEjemploIntacto();
   if (!res.ok || !res.row || !res.row.payload) {
     const stEl = $("#sb-status-text");
     if (stEl && force) stEl.textContent = res.message;
@@ -6512,22 +6582,19 @@ async function pullUmbralFromCloud(force = false) {
   const localClasses = await db.clases.count().catch(() => 0);
   const localEmpty = localCourses === 0 && localClasses === 0;
 
-  if (force || localEmpty || remoteTs > localTs) {
-    isApplyingRemoteUmbral = true;
+  // "Distinto", no "mayor": los relojes de dos equipos no tienen por qué coincidir y la fusión no pisa nada nuevo.
+  if (force || localEmpty || remoteTs !== localTs) {
+    isApplyingRemoteUmbral++;
     try {
-      await applyBackupPayload(res.row.payload);
+      await applyBackupPayload(res.row.payload, { remoto: true });
       UNUmbralCloudSync.setLastCloudSyncAt(remoteTs || Date.now());
       await cargarAjustesUI();
-      if (state.currentTab === "view-hoy") renderHoy();
-      else if (state.currentTab === "view-horario") renderHorario();
-      else if (state.currentTab === "view-cursos") renderCursos();
-      else if (state.currentTab === "view-tareas") renderTareas();
-      else if (state.currentTab === "view-malla") renderMalla();
+      await refrescarVistaActual();
       const stEl = $("#sb-status-text");
-      if (stEl) stEl.textContent = `Datos restaurados desde Supabase («${cfg.spaceCode}»).`;
+      if (stEl) stEl.textContent = `Datos combinados desde Supabase («${cfg.spaceCode}»).`;
       if (force) showToast("Datos sincronizados desde Supabase.");
     } finally {
-      isApplyingRemoteUmbral = false;
+      isApplyingRemoteUmbral--;
     }
   }
   refreshCloudBadgeUI();
@@ -6549,15 +6616,16 @@ async function syncUmbralEcoSnapshot() {
   if (typeof UNUmbralEcosistema === "undefined" || !db) return;
   try {
     const todayKey = getTodayDayKey();
-    const [cursos, tareas, clases, ciclos, mallaRegs] = await Promise.all([
-      db.cursos.toArray().catch(() => []),
+    const [{ cursos, clases, ciclos }, tareas, excepciones, mallaRegs] = await Promise.all([
+      obtenerDatosCiclo(),
       db.tareas.toArray().catch(() => []),
-      db.clases.toArray().catch(() => []),
-      db.ciclos.toArray().catch(() => []),
+      db.excepciones.toArray().catch(() => []),
       db.malla_progreso.toArray().catch(() => [])
     ]);
     const pendingTasks = tareas.filter((t) => !t.completada).length;
-    const todayClasses = clases.filter((c) => c.dia_semana === todayKey).length;
+    const hoyStr = formatFechaISO();
+    // Ni feriados ni suspendidas ni ciclos archivados: solo lo que de verdad toca hoy.
+    const todayClasses = clases.filter((c) => c.dia_semana === todayKey && !esClaseCancelada(c.id, c.curso_id, hoyStr, excepciones)).length;
     let malla = null;
     const Plan = typeof window !== "undefined" ? window.UNUMallaCurricular2024 : null;
     if (Plan && mallaRegs.length) {
@@ -6592,14 +6660,24 @@ function scheduleUmbralEcoSnapshot() {
 }
 
 function wireDbCloudHooks() {
-  if (!db) return;
-  ["ciclos", "cursos", "clases", "tareas", "eventos", "asistencia", "excepciones", "ajustes", "malla_progreso"].forEach((tbl) => {
+  if (!db || typeof UNUmbralCloudSync === "undefined") return;
+  const alCambiar = () => { scheduleUmbralCloudPush(); scheduleUmbralEcoSnapshot(); };
+  UNUmbralCloudSync.TABLAS.forEach((tbl) => {
     const t = db[tbl];
-    if (t && typeof t.hook === "function") {
-      t.hook("creating", () => { scheduleUmbralCloudPush(); scheduleUmbralEcoSnapshot(); });
-      t.hook("updating", () => { scheduleUmbralCloudPush(); scheduleUmbralEcoSnapshot(); });
-      t.hook("deleting", () => { scheduleUmbralCloudPush(); scheduleUmbralEcoSnapshot(); });
-    }
+    if (!t || typeof t.hook !== "function") return;
+    // Marca de tiempo por registro y marca de borrado: es lo que permite fusionar sin revivir nada.
+    t.hook("creating", (_key, obj) => {
+      if (!isApplyingRemoteUmbral) obj.updatedAt = Date.now();
+      alCambiar();
+    });
+    t.hook("updating", () => {
+      alCambiar();
+      return isApplyingRemoteUmbral ? undefined : { updatedAt: Date.now() };
+    });
+    t.hook("deleting", (key) => {
+      if (!isApplyingRemoteUmbral) UNUmbralCloudSync.marcarBorrado(tbl, key);
+      alCambiar();
+    });
   });
 }
 
@@ -6608,7 +6686,7 @@ async function cargarMiHorario2026II(opts = {}) {
     ? construirHorario2026II
     : window.UNUMiHorario2026II?.construirHorario2026II;
   if (!builder) {
-    if (!opts.silencioso) showToast("Plantilla de horario 2026-II no disponible.", true);
+    if (!opts.silencioso) showToast("Horario de ejemplo no disponible.", true);
     return;
   }
 
@@ -6616,16 +6694,15 @@ async function cargarMiHorario2026II(opts = {}) {
 
   const cursosActuales = await db.cursos.toArray();
   const clasesActuales = await db.clases.toArray();
+  const { ciclo, cursos, clases } = builder({ generarId: () => uuid() });
 
   if (opts.confirmarSiTieneDatos !== false && (cursosActuales.length > 0 || clasesActuales.length > 0)) {
     const ok = await confirmDialog(
-      "Cargar Mi Horario 2026-II (Ciclo VIII)",
-      "Se integrarán los 6 cursos y 9 sesiones del horario oficial 2026-II (Ciclo VIII) sin duplicar materias ni sesiones ya registradas. ¿Continuar?"
+      "Cargar horario de ejemplo",
+      `Se añadirán ${cursos.length} cursos y ${clases.length} sesiones de ejemplo (datos ficticios), sin duplicar lo que ya tienes. ¿Continuar?`
     );
     if (!ok) return;
   }
-
-  const { ciclo, cursos, clases } = builder({ generarId: () => uuid() });
 
   // Asegurar ciclo activo real (si solo existe ciclo-inicial o ninguno)
   const cicloActual = await obtenerCicloActivo();
@@ -6679,7 +6756,9 @@ async function cargarMiHorario2026II(opts = {}) {
   if (typeof reprogramarTodo === "function") reprogramarTodo();
   if (typeof scheduleUmbralCloudPush === "function") scheduleUmbralCloudPush();
   if (!opts.silencioso) {
-    showToast(`Horario 2026-II cargado (${cursosParaGuardar.length} cursos, ${clasesParaGuardar.length} sesiones).`);
+    showToast(cursosParaGuardar.length || clasesParaGuardar.length
+      ? `Horario de ejemplo cargado (${cursosParaGuardar.length} cursos, ${clasesParaGuardar.length} sesiones).`
+      : "El horario de ejemplo ya estaba cargado.");
   }
   if (opts.stayInCurrentTab) {
     if (typeof refrescarVistaActual === "function") refrescarVistaActual();
@@ -6929,10 +7008,14 @@ async function loadDemoSemester() {
   ];
 
   // 5. Tareas: Presentadas (hechas) y Pendientes (por hacer)
-  const d1 = new Date(hoy.getTime() + 24 * 3600000).toISOString().slice(0, 16);
-  const d2 = new Date(hoy.getTime() + 48 * 3600000).toISOString().slice(0, 16);
-  const d3 = new Date(hoy.getTime() + 96 * 3600000).toISOString().slice(0, 16);
-  const d4 = new Date(hoy.getTime() + 140 * 3600000).toISOString().slice(0, 16);
+  const enHoras = (h) => {
+    const d = new Date(hoy.getTime() + h * 3600000);
+    return `${formatFechaISO(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+  const d1 = enHoras(24);
+  const d2 = enHoras(48);
+  const d3 = enHoras(96);
+  const d4 = enHoras(140);
 
   const demoTasks = [
     // Tareas pendientes por hacer
@@ -6982,15 +7065,20 @@ async function loadDemoSemester() {
 async function clearAllData() {
   const ok = await confirmDialog(
     "Vaciar Base de Datos",
-    "¿Confirmas la eliminación total de cursos, notas, horario y tareas registradas?"
+    "Se borrarán cursos, notas, horario, tareas, eventos, asistencia, excepciones, perfil, ajustes y malla. Si la nube está conectada, el borrado también llegará a la nube y a tus otros dispositivos. No se puede deshacer."
   );
   if (!ok) return;
 
-  await db.transaction("rw", db.cursos, db.clases, db.tareas, async () => {
-    await db.cursos.clear();
-    await db.clases.clear();
-    await db.tareas.clear();
+  try {
+    localStorage.setItem("unumbral_skip_auto_preset_2026_2", "1");
+    localStorage.removeItem(CLAVE_EJEMPLO);
+  } catch {}
+  await db.transaction("rw", db.tables, async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
   });
+  await cargarAjustesUI();
+  await cargarPerfilEstudiante();
+  if (typeof reprogramarTodo === "function") reprogramarTodo();
   showToast("Base de datos reiniciada.");
   switchTab("view-hoy");
 }
@@ -7047,10 +7135,7 @@ async function guardarClase(e) {
     return;
   }
 
-  const [todasClases, { map: cursosMap }] = await Promise.all([
-    db.clases.toArray(),
-    cargarCursos()
-  ]);
+  const { clases: todasClases, cursosMap } = await obtenerDatosCiclo(); // cruces solo dentro del ciclo activo
 
   // Validar conflictos en TODOS los días seleccionados
   for (const d of dias) {
@@ -7133,17 +7218,20 @@ async function guardarTarea(e) {
   const importancia = parseInt($("#task-importancia").value) || 3;
   const estimado_min = null;
   const rawEnlace = ($("#task-enlace")?.value || "").trim();
-  const enlace = rawEnlace ? sanitizarUrlSegura(rawEnlace) : "";
-  if (rawEnlace && !enlace) {
-    errorEl.textContent = "El enlace debe ser una URL válida (http:// o https://).";
-    errorEl.classList.remove("hidden");
-    return;
-  }
   const notas = $("#task-descripcion").value.trim();
   const completada = $("#task-completada").checked;
   const errorEl = $("#task-form-error");
 
   errorEl.classList.add("hidden");
+
+  // "drive.google.com/…" sin esquema se completa; cualquier otra cosa que no sea http(s) se rechaza.
+  const sinEsquema = !/^[a-z][a-z0-9+.-]*:/i.test(rawEnlace) && /^[^\s/]+\.[^\s/]{2,}(\/\S*)?$/.test(rawEnlace);
+  const enlace = rawEnlace ? sanitizarUrlSegura(sinEsquema ? `https://${rawEnlace}` : rawEnlace) : "";
+  if (rawEnlace && !enlace) {
+    errorEl.textContent = "El enlace debe ser una dirección web (por ejemplo, https://drive.google.com/…).";
+    errorEl.classList.remove("hidden");
+    return;
+  }
 
   if (!titulo) {
     errorEl.textContent = "El título de la tarea es obligatorio.";
@@ -7213,12 +7301,10 @@ async function guardarPerfilEstudiante(e) {
 let estadoUltimoReporte = null;
 
 async function openReporteFinCicloModal() {
-  const [{ list: cursos }, clases, asistencias, excepciones, cicloActivo, ajustes, regPerfil] = await Promise.all([
-    cargarCursos(),
-    db.clases.toArray(),
+  const [{ cursos, clases, ciclo: cicloActivo }, asistencias, excepciones, ajustes, regPerfil] = await Promise.all([
+    obtenerDatosCiclo(state.cicloVista),
     db.asistencia.toArray(),
     db.excepciones.toArray(),
-    obtenerCicloActivo(),
     db.ajustes.toArray(),
     db.ajustes.get("perfil_estudiante")
   ]);
@@ -7276,8 +7362,9 @@ async function openReporteFinCicloModal() {
       totalJustificadasGlobales += (asistRes.justificadas || 0);
     }
 
-    const notaFinal = r.promedio !== null ? r.promedio : (r.estado === "sin-notas" ? null : r.acumulado);
-    const aprobado = notaFinal !== null && notaFinal >= 10.5;
+    // La nota final solo existe con todo calificado; a medias el curso está «en curso», no desaprobado.
+    const notaFinal = r.promedio;
+    const aprobado = r.estado === "aprobado" || r.estado === "asegurado";
     if (aprobado) totalCreditosAprobados += cr;
 
     if (notaFinal !== null) {
@@ -7295,6 +7382,7 @@ async function openReporteFinCicloModal() {
       codigo: c.codigo_asignatura || "-",
       creditos: cr,
       rendimiento: r,
+      estado: r.estado,
       notaFinal,
       aprobado,
       asistencia: asistRes
@@ -7310,19 +7398,18 @@ async function openReporteFinCicloModal() {
 
   // Diagnóstico Institucional UNU
   let diagnostico = "";
-  let diagTipo = "st-ok";
+  const sinCerrar = cursosReporte.filter(c => c.notaFinal === null && !c.aprobado).length;
+  const sinAprobar = cursosReporte.filter(c => c.estado === "desaprobado" || c.estado === "sin-opcion").length;
   if (cursos.length === 0) {
     diagnostico = "Aún no tienes asignaturas registradas para este ciclo académico.";
-    diagTipo = "st-neutral";
+  } else if (sinCerrar > 0) {
+    diagnostico = `Ciclo en curso: ${sinCerrar} de ${cursos.length} asignaturas aún sin nota final. El balance se completa al registrar todas las notas.${sinAprobar ? ` Sin posibilidad de aprobar o desaprobadas: ${sinAprobar}.` : ""}`;
   } else if (totalCreditosAprobados === totalCreditosMatriculados && totalCreditosMatriculados > 0) {
-    diagnostico = "¡Ciclo Invictor! Has culminado satisfactoriamente el 100% de tus créditos matriculados sin observaciones reglamentarias.";
-    diagTipo = "st-ok";
+    diagnostico = "¡Ciclo invicto! Has culminado satisfactoriamente el 100% de tus créditos matriculados sin observaciones reglamentarias.";
   } else if (totalCreditosAprobados >= totalCreditosMatriculados * 0.7) {
     diagnostico = "Rendimiento regular. Se sugiere reforzar asignaturas pendientes en el siguiente periodo para mantener el avance curricular.";
-    diagTipo = "st-warn";
   } else {
     diagnostico = "Rendimiento observado. Revisa tu plan curricular y considera asesoría académica para recuperar créditos el próximo semestre.";
-    diagTipo = "st-bad";
   }
 
   estadoUltimoReporte = {
@@ -7359,7 +7446,7 @@ async function openReporteFinCicloModal() {
         <strong>${codigoEst}</strong> · ${escapeHtml(carrera)}${fac}
       </div>
       <div class="report-student-meta" style="margin-top:4px; font-weight:600; color:var(--deep-leaf);">
-        Semestre Académico: ${escapeHtml(cicloActivo?.nombre || "Ciclo Actual")} (${fechaIni} al ${fechaFin} · 17 Semanas)
+        Semestre Académico: ${escapeHtml(cicloActivo?.nombre || "Ciclo Actual")} (${escapeHtml(fechaDMY(fechaIni))} al ${escapeHtml(fechaDMY(fechaFin))} · 17 Semanas)
       </div>
     </div>
 
@@ -7386,41 +7473,7 @@ async function openReporteFinCicloModal() {
       </div>
     </div>
 
-    <div class="report-table-wrap">
-      <table class="report-table">
-        <thead>
-          <tr>
-            <th>Asignatura</th>
-            <th style="text-align:center;">Ciclo</th>
-            <th style="text-align:center;">Tipo</th>
-            <th style="text-align:center;">Créditos</th>
-            <th style="text-align:center;">Faltas</th>
-            <th style="text-align:center;">Nota Final</th>
-            <th style="text-align:center;">Estado</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${cursosReporte.map(c => `
-            <tr>
-              <td>
-                <div style="font-weight:700;">${escapeHtml(c.nombre)}</div>
-                ${c.codigo !== "-" ? `<div style="font-size:10px;color:var(--text-secondary);">${escapeHtml(c.codigo)}</div>` : ""}
-              </td>
-              <td style="text-align:center;">${escapeHtml(c.ciclo_curso)}</td>
-              <td style="text-align:center;text-transform:capitalize;">${escapeHtml(c.tipo_condicion)}</td>
-              <td style="text-align:center;font-weight:600;">${c.creditos}</td>
-              <td style="text-align:center;">${c.asistencia ? c.asistencia.faltas : 0}</td>
-              <td style="text-align:center;font-family:var(--font-mono);font-weight:700;">${c.notaFinal !== null ? formatNota(c.notaFinal) : "—"}</td>
-              <td style="text-align:center;">
-                <span class="grade-status-pill ${c.aprobado ? 'st-ok' : (c.notaFinal === null ? 'st-neutral' : 'st-bad')}" style="font-size:10px;padding:2px 7px;">
-                  ${c.aprobado ? "Aprobado" : (c.notaFinal === null ? "En curso" : "Desaprobado")}
-                </span>
-              </td>
-            </tr>
-          `).join("")}
-        </tbody>
-      </table>
-    </div>
+    <div class="report-table-wrap" id="reporte-tabla"></div>
 
     <div class="report-feedback-box">
       <div class="report-feedback-title">Diagnóstico y Recomendaciones Académicas:</div>
@@ -7429,6 +7482,78 @@ async function openReporteFinCicloModal() {
   `;
 
   openModalSpring("#modal-reporte-ciclo-backdrop");
+  const tabla = $("#reporte-tabla");
+  pintarTablaReporte();
+  if (tabla && typeof ResizeObserver === "function") new ResizeObserver(() => pintarTablaReporte()).observe(tabla);
+}
+
+// Columnas por prioridad: lo que no cabe se despliega bajo cada fila, sin scroll propio.
+const COLUMNAS_REPORTE = [
+  { clave: "nombre", etiqueta: "Asignatura", ancho: 150, fija: true },
+  { clave: "estado", etiqueta: "Estado", ancho: 116, prioridad: 1 },
+  { clave: "nota", etiqueta: "Nota final", ancho: 72, prioridad: 2 },
+  { clave: "faltas", etiqueta: "Faltas", ancho: 60, prioridad: 3 },
+  { clave: "creditos", etiqueta: "Créditos", ancho: 70, prioridad: 4 },
+  { clave: "tipo", etiqueta: "Tipo", ancho: 90, prioridad: 5 },
+  { clave: "ciclo", etiqueta: "Ciclo", ancho: 50, prioridad: 6 }
+];
+
+function celdaReporte(c, clave) {
+  if (clave === "nombre") {
+    return `<strong>${escapeHtml(c.nombre)}</strong>${c.codigo !== "-" ? `<span class="cal-item-sub">${escapeHtml(c.codigo)}</span>` : ""}`;
+  }
+  if (clave === "estado") {
+    const info = ESTADO_NOTA_INFO[c.estado] || ESTADO_NOTA_INFO["sin-notas"];
+    return `<span class="grade-status-pill ${info.tone}">${info.label}</span>`;
+  }
+  if (clave === "nota") return c.notaFinal !== null ? formatNota(c.notaFinal) : "—";
+  if (clave === "faltas") return String(c.asistencia ? c.asistencia.faltas : 0);
+  if (clave === "creditos") return String(c.creditos);
+  return escapeHtml(clave === "tipo" ? c.tipo_condicion : c.ciclo_curso);
+}
+
+function pintarTablaReporte() {
+  const wrap = $("#reporte-tabla");
+  if (!wrap || !wrap.clientWidth || !estadoUltimoReporte) return;
+  const { visibles } = UNUCustomControls.calcularColumnasVisibles(COLUMNAS_REPORTE, wrap.clientWidth);
+  if (wrap.dataset.visibles === visibles.join()) return;
+  wrap.dataset.visibles = visibles.join();
+
+  const mostrar = COLUMNAS_REPORTE.filter((col) => visibles.includes(col.clave));
+  const ocultas = COLUMNAS_REPORTE.filter((col) => !visibles.includes(col.clave));
+  const flecha = ocultas.length > 0;
+  const filas = estadoUltimoReporte.cursos.map((c) => `
+    <tr>
+      ${flecha ? `<td class="malla-td-flecha"><button type="button" class="malla-expand" aria-expanded="false" aria-label="Ver más datos de ${escapeHtml(c.nombre)}">›</button></td>` : ""}
+      ${mostrar.map((col) => `<td>${celdaReporte(c, col.clave)}</td>`).join("")}
+    </tr>
+    ${flecha ? `<tr class="malla-detail" hidden><td colspan="${mostrar.length + 1}"><dl class="malla-detail-list">
+      ${ocultas.map((col) => `<div><dt>${col.etiqueta}</dt><dd>${celdaReporte(c, col.clave)}</dd></div>`).join("")}
+    </dl></td></tr>` : ""}`).join("");
+
+  wrap.innerHTML = `<table class="report-table">
+    <thead><tr>${flecha ? '<th class="malla-th-flecha"><span class="sr-only">Más datos</span></th>' : ""}${mostrar.map((col) => `<th scope="col">${col.etiqueta}</th>`).join("")}</tr></thead>
+    <tbody>${filas}</tbody>
+  </table>`;
+
+  $$(".malla-expand", wrap).forEach((b) => b.addEventListener("click", () => {
+    const detalle = b.closest("tr").nextElementSibling;
+    detalle.hidden = !detalle.hidden;
+    b.classList.toggle("is-open", !detalle.hidden);
+    b.setAttribute("aria-expanded", String(!detalle.hidden));
+  }));
+}
+
+// Parte un texto en líneas que caben en `anchoMax` con la fuente actual del lienzo.
+function envolverTexto(ctx, texto, anchoMax) {
+  const lineas = [""];
+  for (const palabra of String(texto || "").split(/\s+/)) {
+    const actual = lineas[lineas.length - 1];
+    const prueba = actual ? `${actual} ${palabra}` : palabra;
+    if (actual && ctx.measureText(prueba).width > anchoMax) lineas.push(palabra);
+    else lineas[lineas.length - 1] = prueba;
+  }
+  return lineas;
 }
 
 function closeReporteFinCicloModal() {
@@ -7439,10 +7564,14 @@ function descargarReporteComoImagen(reporte) {
   if (!reporte) return;
   const canvas = document.createElement("canvas");
   const W = 1200;
-  const H = 1550;
+  const ctx = canvas.getContext("2d");
+  // El alto depende de cuántos cursos haya y de cuántas líneas ocupe el diagnóstico.
+  ctx.font = "15px system-ui, -apple-system, sans-serif";
+  const lineasDiagnostico = envolverTexto(ctx, reporte.diagnostico, W - 170);
+  const altoDiagnostico = 66 + lineasDiagnostico.length * 22;
+  const H = 556 + reporte.cursos.length * 38 + 24 + altoDiagnostico + 90;
   canvas.width = W;
   canvas.height = H;
-  const ctx = canvas.getContext("2d");
 
   // Fondo limpio marfil/blanco
   ctx.fillStyle = "#FDFBF7";
@@ -7467,7 +7596,7 @@ function descargarReporteComoImagen(reporte) {
 
   ctx.font = "16px system-ui, -apple-system, sans-serif";
   ctx.fillStyle = "#E2E8F0";
-  ctx.fillText(`Semestre: ${reporte.cicloNombre} (${reporte.fechaIni} al ${reporte.fechaFin})`, 60, 142);
+  ctx.fillText(`Semestre: ${reporte.cicloNombre} (${fechaDMY(reporte.fechaIni)} al ${fechaDMY(reporte.fechaFin)})`, 60, 142);
 
   // Caja del Estudiante
   ctx.fillStyle = "#FFFFFF";
@@ -7559,11 +7688,12 @@ function descargarReporteComoImagen(reporte) {
     ctx.fillText(String(c.asistencia ? c.asistencia.faltas : 0), 885, currentY + 24);
 
     ctx.font = "bold 15px monospace";
-    ctx.fillStyle = c.aprobado ? "#15803D" : (c.notaFinal !== null ? "#DC2626" : "#64748B");
+    const reprobado = c.estado === "desaprobado" || c.estado === "sin-opcion";
+    ctx.fillStyle = c.aprobado ? "#15803D" : (reprobado ? "#DC2626" : "#64748B");
     ctx.fillText(c.notaFinal !== null ? Number(c.notaFinal).toFixed(1) : "—", 980, currentY + 24);
 
-    ctx.font = "bold 13px system-ui, -apple-system, sans-serif";
-    ctx.fillText(c.aprobado ? "APROBADO" : (c.notaFinal !== null ? "DESAPROBADO" : "EN CURSO"), 1060, currentY + 24);
+    ctx.font = "bold 12px system-ui, -apple-system, sans-serif";
+    ctx.fillText((ESTADO_NOTA_INFO[c.estado] || ESTADO_NOTA_INFO["sin-notas"]).label.toUpperCase(), 1045, currentY + 24);
 
     currentY += 38;
   });
@@ -7573,7 +7703,7 @@ function descargarReporteComoImagen(reporte) {
   ctx.fillStyle = "#EFF6FF";
   ctx.strokeStyle = "#93C5FD";
   ctx.beginPath();
-  ctx.roundRect(60, currentY, W - 120, 110, 8);
+  ctx.roundRect(60, currentY, W - 120, altoDiagnostico, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -7583,7 +7713,7 @@ function descargarReporteComoImagen(reporte) {
 
   ctx.fillStyle = "#1E293B";
   ctx.font = "15px system-ui, -apple-system, sans-serif";
-  ctx.fillText(reporte.diagnostico, 85, currentY + 70);
+  lineasDiagnostico.forEach((linea, i) => ctx.fillText(linea, 85, currentY + 66 + i * 22));
 
   // Pie de Página
   const fechaHoy = new Date().toLocaleDateString("es-PE", { year: "numeric", month: "long", day: "numeric" });
@@ -7748,25 +7878,9 @@ function wireScheduleAndCourseEvents() {
   $("#btn-class-type-curso").addEventListener("click", () => setClassTypeMode("curso"));
   $("#btn-class-type-actividad").addEventListener("click", () => setClassTypeMode("actividad"));
 
-  const btnSubjectDropdown = $("#btn-subject-dropdown-toggle");
-  const menuSubjectDropdown = $("#subject-dropdown-menu");
-  if (btnSubjectDropdown && menuSubjectDropdown) {
-    btnSubjectDropdown.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const isClosed = menuSubjectDropdown.classList.contains("hidden");
-      menuSubjectDropdown.classList.toggle("hidden", !isClosed);
-      btnSubjectDropdown.classList.toggle("open", isClosed);
-      btnSubjectDropdown.setAttribute("aria-expanded", isClosed ? "true" : "false");
-    });
-
-    document.addEventListener("click", (e) => {
-      const wrapper = btnSubjectDropdown.closest(".subject-dropdown-wrapper");
-      if (wrapper && !wrapper.contains(e.target)) {
-        menuSubjectDropdown.classList.add("hidden");
-        btnSubjectDropdown.classList.remove("open");
-        btnSubjectDropdown.setAttribute("aria-expanded", "false");
-      }
-    });
+  const selectorAsignatura = $("#select-subject-filter");
+  if (selectorAsignatura) {
+    selectorAsignatura.addEventListener("change", () => seleccionarFiltroAsignatura(selectorAsignatura.value));
   }
 
   // Eventos del modal de Curso (catálogo)
@@ -7939,8 +8053,7 @@ function wireTaskEvents() {
   const btnCalAddEv = $("#btn-cal-add-event");
   if (btnCalAddEv) {
     btnCalAddEv.addEventListener("click", () => {
-      openModalEvento(null, null);
-      if (state.selectedCalDate) $("#evento-fecha").value = state.selectedCalDate;
+      openModalEvento(null, null, state.selectedCalDate);
     });
   }
 
@@ -8130,6 +8243,8 @@ function wireSettingsEvents() {
   const btnSbPull = $("#btn-sb-pull");
   if (btnSbPull) {
     btnSbPull.addEventListener("click", async () => {
+      const seguro = await confirmDialog("Traer desde la nube", "Se combinarán los datos de la nube con los de este equipo: en cada registro gana la versión más reciente y lo borrado en otro equipo se borra aquí.", { ok: "Traer" });
+      if (!seguro) return;
       const res = await pullUmbralFromCloud(true);
       if (!res.ok) showToast(res.message, true);
     });
@@ -8139,13 +8254,18 @@ function wireSettingsEvents() {
   if (btnSbPaste) {
     btnSbPaste.addEventListener("click", async () => {
       if (typeof UNUmbralCloudSync === "undefined") return;
-      const raw = window.prompt("Pega la llave rápida JSON copiada desde el Directorio:");
+      const raw = await confirmDialog("Pegar llave rápida", "Pega el texto JSON copiado desde el Directorio.", {
+        valor: "",
+        placeholder: 'Ej.: {"supabaseUrl":"https://abc.supabase.co","supabaseAnonKey":"eyJ…"}',
+        ok: "Aplicar"
+      });
       if (!raw) return;
       if (UNUmbralCloudSync.importCloudToken(raw)) {
         cargarSupabaseAjustesUI();
         const res = await pullUmbralFromCloud(true);
-        if (!res.row) await pushUmbralToCloud(true);
-        showToast("Configuración de Supabase aplicada.");
+        // Solo se sube si la nube respondió y está vacía: un fallo de red o de permisos no es «vacío».
+        if (res.ok && !res.row) await pushUmbralToCloud(true);
+        showToast(res.ok ? "Configuración de Supabase aplicada." : res.message, !res.ok);
       } else {
         showToast("La llave rápida no es válida.", true);
       }
@@ -8273,6 +8393,11 @@ function wireAttendanceAndModalEvents() {
 }
 
 function wirePerformanceAndQrEvents() {
+  $("#select-ciclo-vista")?.addEventListener("change", (e) => {
+    state.cicloVista = e.target.value || null;
+    renderCursos();
+  });
+
   // Rendimiento y Simulador (Fase 5)
   const btnToggleGraf = $("#btn-toggle-graficos");
   if (btnToggleGraf) {
@@ -8352,24 +8477,6 @@ function wirePerformanceAndQrEvents() {
     });
   }
 
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      closeClassModal();
-      closeCursoModal();
-      closeNotasModal();
-      closeTaskModal();
-      closeAsistenciaModal();
-      closeModalExcepcion();
-      closeModalEvento();
-      closeSimuladorModal();
-      closeModalQrSchedule();
-      closeModalQrScanner();
-      closeModalSpring("#modal-malla-curso-backdrop");
-      closeModalSpring("#modal-malla-texto-backdrop");
-      $("#modal-quick-backdrop").classList.add("hidden");
-      if (activeConfirmCancel) activeConfirmCancel();
-    }
-  });
 }
 
 function wireGlobalEvents() {
@@ -8379,6 +8486,7 @@ function wireGlobalEvents() {
   wireSettingsEvents();
   wireAttendanceAndModalEvents();
   wirePerformanceAndQrEvents();
+  wireModales();
 }
 
 
@@ -8431,8 +8539,20 @@ function inicializarDeepLinks() {
       },
       "ajustes": () => {
         switchTab("view-ajustes");
+      },
+      "malla": () => {
+        switchTab("view-malla");
       }
     });
+  };
+
+  // URLs limpias: una vez atendida la ruta se quita `?ver=` / el hash antiguo de la barra.
+  const atenderUrlWeb = () => {
+    const url = new URL(window.location.href);
+    if (!url.hash && !url.searchParams.has("ver")) return;
+    manejarUrl(url.href);
+    url.searchParams.delete("ver");
+    window.history.replaceState(null, "", url.pathname + url.search);
   };
 
   // Capacitor App URL Open listener (Shortcuts nativos y deep links unumbral://)
@@ -8447,13 +8567,8 @@ function inicializarDeepLinks() {
   }
 
   // Hash web
-  window.addEventListener("hashchange", () => {
-    manejarUrl(window.location.hash);
-  });
-
-  if (window.location.hash) {
-    setTimeout(() => manejarUrl(window.location.hash), 150);
-  }
+  window.addEventListener("hashchange", atenderUrlWeb);
+  setTimeout(atenderUrlWeb, 150);
 }
 
 /* =====================================================================
@@ -8494,6 +8609,7 @@ async function init() {
   }
 
   try {
+    wireDbCloudHooks(); // antes de abrir: la limpieza de duplicados del arranque también deja su marca de borrado
     await Promise.race([
       db.open(),
       new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout IndexedDB")), 3000))
@@ -8512,7 +8628,6 @@ async function init() {
 
   try {
     wireGlobalEvents();
-    wireDbCloudHooks();
     refreshCloudBadgeUI();
     await cargarPerfilEstudiante();
   } catch (err) {
@@ -8537,6 +8652,7 @@ async function init() {
             silencioso: true,
             stayInCurrentTab: true
           });
+          localStorage.setItem(CLAVE_EJEMPLO, String(Date.now()));
         }
       }
     } catch (e) {
@@ -8548,13 +8664,18 @@ async function init() {
     inicializarSistemaNotificaciones().catch(err => console.warn("Error inicializando notificaciones:", err));
   }
 
+  // Con la pestaña oculta no se repinta nada; al volver se pone al día.
   setInterval(() => {
-    if (state.currentTab === "view-hoy") renderHoy();
+    if (!document.hidden && state.currentTab === "view-hoy") renderHoy();
   }, 60000);
 
   setInterval(() => {
-    tickTaskCountdowns();
+    if (!document.hidden) tickTaskCountdowns();
   }, 1000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.currentTab === "view-hoy") renderHoy();
+  });
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof document.getElementById === "function") {
@@ -8677,7 +8798,7 @@ async function openClaseHoyModal(claseId) {
     const exItem = infoFeriadoModal.esFeriado
       ? { motivo: infoFeriadoModal.motivo }
       : excepciones.find(e => e.fecha === fechaHoyStr && e.tipo === "cancelada" && (e.clase_id === c.id || (!e.clase_id && e.curso_id === c.curso_id)));
-    const asistHoy = asistencias.find(a => a.curso_id === c.curso_id && a.fecha === fechaHoyStr);
+    const asistHoy = marcaDeSesion(asistencias, c.curso_id, c.id, fechaHoyStr);
     const estadoAsist = asistHoy ? asistHoy.estado : null;
 
     const fechaHoyEl = $("#clase-info-fecha-hoy");
@@ -8707,32 +8828,27 @@ async function openClaseHoyModal(claseId) {
     const btnsWrap = $("#clase-info-buttons-wrap");
     if (btnsWrap) {
       btnsWrap.innerHTML = `
-        <button type="button" class="btn-asist-pill ${estadoAsist === 'presente' ? 'is-active presente' : ''}" data-action="asist-presente" data-clase-id="${c.id}" data-curso-id="${c.curso_id || ''}">
+        <button type="button" class="btn-asist-pill ${estadoAsist === 'presente' ? 'is-active presente' : ''}" data-action="asist-presente" data-clase-id="${escapeHtml(c.id)}" data-curso-id="${escapeHtml(c.curso_id || '')}">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
           <span>Asistí</span>
         </button>
-        <button type="button" class="btn-asist-pill ${estadoAsist === 'falta' ? 'is-active falta' : ''}" data-action="asist-falta" data-clase-id="${c.id}" data-curso-id="${c.curso_id || ''}">
+        <button type="button" class="btn-asist-pill ${estadoAsist === 'falta' ? 'is-active falta' : ''}" data-action="asist-falta" data-clase-id="${escapeHtml(c.id)}" data-curso-id="${escapeHtml(c.curso_id || '')}">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           <span>Falté</span>
         </button>
-        <button type="button" class="btn-asist-pill ${estadoAsist === 'justificada' ? 'is-active justificada' : ''}" data-action="asist-justificada" data-clase-id="${c.id}" data-curso-id="${c.curso_id || ''}">
+        <button type="button" class="btn-asist-pill ${estadoAsist === 'justificada' ? 'is-active justificada' : ''}" data-action="asist-justificada" data-clase-id="${escapeHtml(c.id)}" data-curso-id="${escapeHtml(c.curso_id || '')}">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
           <span>Justif.</span>
         </button>
-        <button type="button" class="btn-asist-pill ${cancelada ? 'is-active cancelada' : ''}" data-action="${cancelada ? 'restaurar-sesion' : 'cancelar-sesion'}" data-clase-id="${c.id}" data-curso-id="${c.curso_id || ''}">
+        <button type="button" class="btn-asist-pill ${cancelada ? 'is-active cancelada' : ''}" data-action="${cancelada ? 'restaurar-sesion' : 'cancelar-sesion'}" data-clase-id="${escapeHtml(c.id)}" data-curso-id="${escapeHtml(c.curso_id || '')}">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
           <span>${cancelada ? 'Restaurar' : 'Cancelar'}</span>
         </button>
       `;
 
-      wireTodayAttendanceEvents(btnsWrap, clases, fechaHoyStr, excepciones, asistencias);
-
-      $$("button", btnsWrap).forEach(btn => {
-        btn.addEventListener("click", () => {
-          setTimeout(() => {
-            if (claseHoyModalClaseIdActual) openClaseHoyModal(claseHoyModalClaseIdActual);
-          }, 120);
-        });
+      // El modal se repinta cuando el cambio ya está guardado.
+      wireTodayAttendanceEvents(btnsWrap, clases, fechaHoyStr, excepciones, asistencias, () => {
+        if (claseHoyModalClaseIdActual === claseId) openClaseHoyModal(claseId);
       });
     }
   }
